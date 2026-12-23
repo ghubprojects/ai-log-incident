@@ -1,4 +1,4 @@
-"""Phân hệ 1: Thu thập, che mờ thông tin nhạy cảm (PII/Secret), chuẩn hóa và trích xuất mẫu nhật ký."""
+"""Phân hệ 1: Thu thập, che mờ thông tin nhạy cảm (PII/Secret) và trích xuất mẫu nhật ký."""
 
 import re
 from dataclasses import dataclass
@@ -36,7 +36,7 @@ class LogSanitizer:
             re.compile(r"\beyJ[A-Za-z0-9\-_]{4,}\.eyJ[A-Za-z0-9\-_]{4,}\.[A-Za-z0-9\-_]{4,}"),
             "<MASKED_JWT>",
         ),
-        # 4a. Khóa bí mật/mật khẩu có bọc dấu nháy đơn hoặc nháy kép (hỗ trợ cả JSON lẫn key="value")
+        # 4a. Khóa bí mật/mật khẩu có bọc dấu nháy (hỗ trợ cả JSON lẫn key="value")
         (
             re.compile(
                 rf"""(?i)(['"]?\b{_SECRET_KEYS}\b['"]?\s*[:=]\s*)(['"])(?!<MASKED_)(?:\\.|(?!\2).)*\2"""

@@ -1,4 +1,4 @@
-"""Phân hệ 3: Đồ thị phụ thuộc dịch vụ (NetworkX) & Khoanh vùng dịch vụ gây lỗi gốc (Root-Cause Localization)."""
+"""Phân hệ 3: Đồ thị phụ thuộc dịch vụ (NetworkX) & Khoanh vùng dịch vụ gây lỗi gốc (RCA)."""
 
 from __future__ import annotations
 
@@ -88,7 +88,7 @@ class ServiceDependencyGraph:
         callee: str,
         dependency_type: str = "sync_http",
     ) -> None:
-        """Ghi nhận quan hệ: `caller` phụ thuộc vào `callee` (lỗi tại `callee` lan truyền ngược lên `caller`)."""
+        """Ghi nhận quan hệ: `caller` gọi `callee` (lỗi tại `callee` lan sang `caller`)."""
         if caller not in self._graph:
             self._graph.add_node(caller, tier="application", description="")
         if callee not in self._graph:
@@ -106,16 +106,16 @@ class ServiceDependencyGraph:
         return int(self._graph.number_of_edges())
 
     def get_blast_radius(self, root_cause_service: str) -> list[str]:
-        """Xác định toàn bộ dịch vụ thượng nguồn có nguy cơ bị ảnh hưởng dây chuyền (Blast Radius)."""
+        """Xác định toàn bộ dịch vụ thượng nguồn có nguy cơ bị ảnh hưởng (Blast Radius)."""
         if root_cause_service not in self._graph:
             return []
         return sorted(nx.ancestors(self._graph, root_cause_service))
 
     def rank_root_cause_candidates(self, anomalous_services: Iterable[str]) -> list[str]:
-        """Xếp hạng các dịch vụ nghi ngờ gây lỗi gốc dựa trên phụ thuộc bắc cầu (Transitive Reachability).
+        """Xếp hạng dịch vụ nghi ngờ gây lỗi gốc dựa trên phụ thuộc bắc cầu đa tầng.
 
         Tiêu chí ưu tiên:
-        1. Số dịch vụ hạ nguồn (bắc cầu) cũng đang phát sinh bất thường là ít nhất (0 = đáy chuỗi lan truyền).
+        1. Số dịch vụ hạ nguồn (bắc cầu) cũng đang lỗi là ít nhất (0 = đáy chuỗi lan truyền).
         2. Số dịch vụ thượng nguồn đang lỗi được giải thích bởi dịch vụ này là nhiều nhất.
         3. Độ sâu vị trí hạ tầng lớn hơn (nhiều dịch vụ thượng nguồn phụ thuộc hơn).
         4. Thứ tự tên dịch vụ cố định (deterministic tie-breaker).
@@ -140,7 +140,7 @@ class ServiceDependencyGraph:
         return [svc for _, _, _, svc in scored]
 
     def localize(self, anomalous_services: Iterable[str]) -> LocalizationResult:
-        """Khoanh vùng dịch vụ gây lỗi gốc, tách bạch dịch vụ đã lỗi theo và phạm vi ảnh hưởng tiềm tàng."""
+        """Khoanh vùng dịch vụ gây lỗi gốc, tách bạch dịch vụ đã lỗi và phạm vi tiềm tàng."""
         normalized = {svc.strip() for svc in anomalous_services if svc and svc.strip()}
         known = sorted(svc for svc in normalized if svc in self._graph)
         unknown = sorted(svc for svc in normalized if svc not in self._graph)

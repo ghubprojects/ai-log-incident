@@ -1,17 +1,22 @@
-"""REST API tầng giao tiếp phục vụ kiểm tra trạng thái, làm sạch nhật ký và khoanh vùng lỗi gốc."""
+"""REST API tầng giao tiếp phục vụ kiểm tra trạng thái, xử lý nhật ký và khoanh vùng lỗi gốc."""
 
 from fastapi import APIRouter
 
 from app.schemas import (
     HealthResponse,
+    LogParseRequest,
+    LogParseResponse,
     LogSanitizeRequest,
     LogSanitizeResponse,
+    LogTemplateSummary,
     RcaLocalizeRequest,
     RcaLocalizeResponse,
 )
 from app.services.diagnostic_service import (
     get_system_health,
+    list_mined_templates,
     localize_root_cause,
+    parse_log_record,
     sanitize_log_record,
 )
 
@@ -26,6 +31,16 @@ def health_check() -> HealthResponse:
 @router.post("/logs/sanitize-preview", response_model=LogSanitizeResponse)
 def preview_log_sanitization(payload: LogSanitizeRequest) -> LogSanitizeResponse:
     return sanitize_log_record(payload)
+
+
+@router.post("/logs/parse-preview", response_model=LogParseResponse)
+def preview_log_parsing(payload: LogParseRequest) -> LogParseResponse:
+    return parse_log_record(payload)
+
+
+@router.get("/logs/templates", response_model=list[LogTemplateSummary])
+def get_log_templates() -> list[LogTemplateSummary]:
+    return list_mined_templates()
 
 
 @router.post("/rca/localize-preview", response_model=RcaLocalizeResponse)

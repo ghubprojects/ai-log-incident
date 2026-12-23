@@ -85,6 +85,16 @@
       opacity: 0.6;
       cursor: not-allowed;
     }
+    .btn-row {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+    }
+    button.secondary {
+      background: #334155;
+      color: var(--text);
+    }
     pre {
       background: #0b1120;
       border: 1px solid var(--border);
@@ -120,6 +130,17 @@
       <input id="anomalous-list" value="api-gateway, query-service, core-database" />
       <button id="btn-rca" onclick="testRca()">Khoanh vùng Dịch vụ Lỗi gốc</button>
       <pre id="rca-out">Nhấn nút để suy luận dịch vụ gây lỗi gốc và phạm vi ảnh hưởng dây chuyền...</pre>
+    </section>
+
+    <section class="card">
+      <h2>3. Kiểm thử Chuẩn hóa & Bóc tách Mẫu Nhật ký (Drain3)</h2>
+      <input id="parse-service" value="query-service" />
+      <textarea id="parse-log" rows="3">Record lookup id=001200012345 cache_hit=true latency_ms=24 trace_id=tr-850800</textarea>
+      <div class="btn-row">
+        <button id="btn-parse" onclick="testParse()">Chuẩn hóa & Bóc tách Mẫu</button>
+        <button id="btn-templates" class="secondary" onclick="loadTemplates()">Xem Danh mục Mẫu (Templates)</button>
+      </div>
+      <pre id="parse-out">Nhấn nút để chuẩn hóa cấu trúc và bóc tách mẫu nhật ký bằng Drain3...</pre>
     </section>
   </div>
 
@@ -179,6 +200,32 @@
         { anomalous_services: services },
         'rca-out'
       );
+    }
+
+    async function testParse() {
+      const service = document.getElementById('parse-service').value.trim() || 'query-service';
+      const rawMessage = document.getElementById('parse-log').value;
+      await postJson(
+        '/api/v1/logs/parse-preview',
+        { service, level: 'INFO', raw_message: rawMessage },
+        'parse-out'
+      );
+    }
+
+    async function loadTemplates() {
+      const outEl = document.getElementById('parse-out');
+      outEl.textContent = 'Đang tải danh mục mẫu nhật ký...';
+      try {
+        const res = await fetch('/api/v1/logs/templates');
+        const data = await res.json();
+        if (!res.ok) {
+          outEl.textContent = `Lỗi HTTP ${res.status}:\n` + JSON.stringify(data, null, 2);
+          return;
+        }
+        outEl.textContent = JSON.stringify(data, null, 2);
+      } catch (err) {
+        outEl.textContent = `Lỗi kết nối tới máy chủ API: ${err.message}`;
+      }
     }
 
     checkHealth();

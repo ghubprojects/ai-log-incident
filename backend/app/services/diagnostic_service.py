@@ -1,14 +1,17 @@
-"""Dịch vụ điều phối kiểm tra trạng thái, làm sạch nhật ký và khoanh vùng dịch vụ lỗi gốc."""
+"""Dịch vụ điều phối kiểm tra trạng thái, xử lý nhật ký và khoanh vùng dịch vụ lỗi gốc."""
 
 from functools import lru_cache
 
 from app.core.config import settings
-from app.ingestion.sanitizer import default_sanitizer
+from app.ingestion import LogIngestionPipeline, LogTemplateMiner, default_sanitizer
 from app.rca_engine.topology import ServiceDependencyGraph
 from app.schemas import (
     HealthResponse,
+    LogParseRequest,
+    LogParseResponse,
     LogSanitizeRequest,
     LogSanitizeResponse,
+    LogTemplateSummary,
     RcaLocalizeRequest,
     RcaLocalizeResponse,
 )
@@ -22,6 +25,13 @@ def get_service_topology_graph() -> ServiceDependencyGraph:
             f"Không tìm thấy tệp cấu hình sơ đồ dịch vụ: {settings.service_topology_file}"
         )
     return ServiceDependencyGraph.from_yaml(settings.service_topology_file)
+
+
+@lru_cache(maxsize=1)
+def get_ingestion_pipeline() -> LogIngestionPipeline:
+    """Khởi tạo và lưu đệm đường ống xử lý nhật ký kèm Drain3 persistence nội bộ."""
+    miner = LogTemplateMiner(state_file=settings.drain_state_file)
+    return LogIngestionPipeline(template_miner=miner)
 
 
 def get_system_health() -> HealthResponse:
@@ -45,6 +55,44 @@ def sanitize_log_record(payload: LogSanitizeRequest) -> LogSanitizeResponse:
         sanitized_message=result.sanitized_message,
         masked_count=result.masked_count,
     )
+
+
+def parse_log_record(payload: LogParseRequest) -> LogParseResponse:
+    """Thực thi toàn bộ đường ống: che mờ PII, chuẩn hóa cấu trúc và bóc tách mẫu Drain3."""
+    pipeline = get_ingestion_pipeline()
+    record = pipeline.process(
+        service=payload.service,
+        raw_message=payload.raw_message,
+        level=payload.level,
+        timestamp=payload.timestamp,
+        trace_id=payload.trace_id,
+    )
+    return LogParseResponse(
+        timestamp=record.timestamp.isoformat(timespec="milliseconds"),
+        service=record.service,
+        level=record.level,
+        trace_id=record.trace_id,
+        sanitized_message=record.sanitized_message,
+        masked_count=record.masked_count,
+        template_id=record.template_id,
+        template_pattern=record.template_pattern,
+        template_occurrence_count=record.template_occurrence_count,
+        template_change_type=record.template_change_type,
+        attributes=record.attributes,
+    )
+
+
+def list_mined_templates() -> list[LogTemplateSummary]:
+    """Trả về danh mục mẫu nhật ký chuẩn hóa đã học bởi Drain3."""
+    pipeline = get_ingestion_pipeline()
+    return [
+        LogTemplateSummary(
+            template_id=tpl.template_id,
+            template_pattern=tpl.template_pattern,
+            occurrence_count=tpl.occurrence_count,
+        )
+        for tpl in pipeline.list_templates()
+    ]
 
 
 def localize_root_cause(payload: RcaLocalizeRequest) -> RcaLocalizeResponse:

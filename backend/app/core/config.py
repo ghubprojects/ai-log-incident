@@ -28,6 +28,7 @@ class Settings(BaseSettings):
     runbooks_dir: Path = PROJECT_ROOT / "knowledge_base" / "runbooks"
     frontend_dir: Path = PROJECT_ROOT / "frontend"
     service_topology_file: Path = PROJECT_ROOT / "config" / "service_topology.yaml"
+    drain_state_file: Path = PROJECT_ROOT / "data" / "drain3_state.bin"
 
     model_config = SettingsConfigDict(
         env_file=str(PROJECT_ROOT / ".env"),
@@ -41,6 +42,7 @@ class Settings(BaseSettings):
         "runbooks_dir",
         "frontend_dir",
         "service_topology_file",
+        "drain_state_file",
         mode="after",
     )
     @classmethod

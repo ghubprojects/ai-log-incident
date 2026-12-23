@@ -29,7 +29,8 @@ def test_direct_cascade_localization() -> None:
 
 def test_multi_hop_localization_when_intermediate_service_is_quiet() -> None:
     graph = _sample_graph()
-    # Ngay cả khi query-service chưa kịp ghi log lỗi, core-database vẫn phải được xếp trên api-gateway
+    # Ngay cả khi query-service chưa kịp ghi log lỗi,
+    # core-database vẫn phải được xếp trên api-gateway.
     result = graph.localize(["api-gateway", "core-database"])
     assert result.root_cause_service == "core-database"
     assert result.root_cause_candidates == ["core-database", "api-gateway"]

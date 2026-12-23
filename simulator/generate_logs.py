@@ -15,8 +15,16 @@ VN_TZ = timezone(timedelta(hours=7))
 
 NORMAL_TEMPLATES: list[tuple[str, str, str]] = [
     ("api-gateway", "INFO", "GET /api/v1/verify status=200 latency_ms={lat} trace_id={trace}"),
-    ("auth-service", "INFO", "Token verified for client_unit=UNIT_{unit} latency_ms={lat} trace_id={trace}"),
-    ("query-service", "INFO", "Record lookup id={cid} cache_hit=true latency_ms={lat} trace_id={trace}"),
+    (
+        "auth-service",
+        "INFO",
+        "Token verified for client_unit=UNIT_{unit} latency_ms={lat} trace_id={trace}",
+    ),
+    (
+        "query-service",
+        "INFO",
+        "Record lookup id={cid} cache_hit=true latency_ms={lat} trace_id={trace}",
+    ),
     ("redis-cache", "INFO", "Cache hit ratio=0.96 connected_clients={clients}"),
     ("core-database", "INFO", "Checkpoint complete: wrote {pages} buffers active_conn={conn}/100"),
     ("sync-worker", "INFO", "Batch sync job_id=BATCH_{unit} processed={pages} rows status=SUCCESS"),
@@ -45,32 +53,47 @@ def generate_log_records(scenario: str, count: int, seed: int = 42) -> list[dict
                 svc, lvl, msg = (
                     "core-database",
                     "ERROR",
-                    f"FATAL: remaining connection slots are reserved (active_conn=100/100, wait_lock_ms={rng.randint(4200, 9500)})",
+                    (
+                        "FATAL: remaining connection slots are reserved "
+                        f"(active_conn=100/100, wait_lock_ms={rng.randint(4200, 9500)})"
+                    ),
                 )
             elif phase == 1:
                 svc, lvl, msg = (
                     "query-service",
                     "ERROR",
-                    f"PoolTimeoutException: failed acquiring DB connection after 5000ms for id={_fake_12_digit_id(rng)} trace_id={trace_id}",
+                    (
+                        "PoolTimeoutException: failed acquiring DB connection after 5000ms "
+                        f"for id={_fake_12_digit_id(rng)} trace_id={trace_id}"
+                    ),
                 )
             elif phase == 2:
                 svc, lvl, msg = (
                     "sync-worker",
                     "ERROR",
-                    f"Batch sync aborted: OperationalError connection pool exhausted on core-database trace_id={trace_id}",
+                    (
+                        "Batch sync aborted: OperationalError connection pool exhausted "
+                        f"on core-database trace_id={trace_id}"
+                    ),
                 )
             else:
                 svc, lvl, msg = (
                     "api-gateway",
                     "ERROR",
-                    f"HTTP 504 Gateway Timeout upstream=query-service duration_ms=5012 trace_id={trace_id}",
+                    (
+                        "HTTP 504 Gateway Timeout upstream=query-service "
+                        f"duration_ms=5012 trace_id={trace_id}"
+                    ),
                 )
         elif scenario == "auth_keystore_error" and idx >= incident_start:
             if idx % 2 == 0:
                 svc, lvl, msg = (
                     "auth-service",
                     "ERROR",
-                    f"SignatureVerificationError: certificate keystore expired or unreadable api_key=sec_{rng.randint(1000, 9999)} trace_id={trace_id}",
+                    (
+                        "SignatureVerificationError: certificate keystore expired or unreadable "
+                        f"api_key=sec_{rng.randint(1000, 9999)} trace_id={trace_id}"
+                    ),
                 )
             else:
                 svc, lvl, msg = (

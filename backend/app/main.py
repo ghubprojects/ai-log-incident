@@ -1,4 +1,4 @@
-"""Điểm khởi chạy trung tâm của ứng dụng FastAPI (tuân thủ kỷ luật 100% Offline, không gọi CDN ngoài)."""
+"""Điểm khởi chạy trung tâm của ứng dụng FastAPI (100% Offline, không gọi CDN ngoài)."""
 
 from fastapi import FastAPI
 from fastapi.openapi.docs import get_swagger_ui_html
@@ -12,7 +12,8 @@ static_dir = settings.frontend_dir / "static"
 local_swagger_js = static_dir / "swagger-ui" / "swagger-ui-bundle.js"
 local_swagger_css = static_dir / "swagger-ui" / "swagger-ui.css"
 
-# Trong chế độ Offline, tuyệt đối không dùng docs_url mặc định của FastAPI vì nó tải JS/CSS từ cdn.jsdelivr.net
+# Trong chế độ Offline, tuyệt đối không dùng docs_url mặc định của FastAPI
+# vì nó tải JS/CSS từ cdn.jsdelivr.net.
 enable_default_cdn_docs = not settings.offline_mode
 
 app = FastAPI(

@@ -38,7 +38,10 @@ def test_mask_jwt_and_opaque_bearer_tokens_without_double_count() -> None:
 
 
 def test_preserve_closing_parenthesis_and_uuid_trace_id() -> None:
-    raw = "PoolTimeout (token=my_secret_99) trace=550e8400-e29b-41d4-a716-446655440000 id=001200889911"
+    raw = (
+        "PoolTimeout (token=my_secret_99) "
+        "trace=550e8400-e29b-41d4-a716-446655440000 id=001200889911"
+    )
     res = default_sanitizer.sanitize(raw)
     assert res.sanitized_message == (
         "PoolTimeout (token=<MASKED_SECRET>) "

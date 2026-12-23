@@ -1,8 +1,12 @@
 """Kiểm thử tích hợp tầng REST API và kỷ luật vận hành 100% Offline."""
 
+from pathlib import Path
+
 from fastapi.testclient import TestClient
 
+from app.core.config import settings
 from app.main import app
+from app.services.diagnostic_service import get_ingestion_pipeline
 
 client = TestClient(app)
 
@@ -33,6 +37,58 @@ def test_sanitize_preview_endpoint() -> None:
     assert body["masked_count"] == 2
 
 
+def test_parse_preview_and_templates_endpoints(monkeypatch, tmp_path: Path) -> None:
+    isolated_state = tmp_path / "drain3_state.bin"
+    monkeypatch.setattr(settings, "drain_state_file", isolated_state)
+    get_ingestion_pipeline.cache_clear()
+    try:
+        res1 = client.post(
+            "/api/v1/logs/parse-preview",
+            json={
+                "service": "query-service",
+                "level": "info",
+                "raw_message": (
+                    "Record lookup id=001200012345 cache_hit=true "
+                    "latency_ms=24 trace_id=tr-100001"
+                ),
+            },
+        )
+        assert res1.status_code == 200
+        body1 = res1.json()
+        assert body1["masked_count"] == 1
+        assert "<MASKED_ID_12>" in body1["sanitized_message"]
+        assert body1["trace_id"] == "tr-100001"
+        assert body1["template_occurrence_count"] == 1
+        assert body1["attributes"]["latency_ms"] == 24
+        assert body1["attributes"]["cache_hit"] is True
+
+        res2 = client.post(
+            "/api/v1/logs/parse-preview",
+            json={
+                "service": "query-service",
+                "level": "info",
+                "raw_message": (
+                    "Record lookup id=001200999888 cache_hit=true "
+                    "latency_ms=57 trace_id=tr-200002"
+                ),
+            },
+        )
+        assert res2.status_code == 200
+        body2 = res2.json()
+        assert body2["template_id"] == body1["template_id"]
+        assert body2["template_pattern"] == body1["template_pattern"]
+        assert body2["template_occurrence_count"] == 2
+
+        tpl_res = client.get("/api/v1/logs/templates")
+        assert tpl_res.status_code == 200
+        templates = tpl_res.json()
+        assert len(templates) == 1
+        assert templates[0]["template_id"] == body1["template_id"]
+        assert templates[0]["occurrence_count"] == 2
+    finally:
+        get_ingestion_pipeline.cache_clear()
+
+
 def test_rca_localize_preview_endpoint() -> None:
     response = client.post(
         "/api/v1/rca/localize-preview",
@@ -47,6 +103,7 @@ def test_rca_localize_preview_endpoint() -> None:
 
 
 def test_external_cdn_swagger_disabled_in_offline_mode() -> None:
-    # Khi offline_mode=True và chưa nhúng tĩnh swagger-ui cục bộ, không được phục vụ HTML gọi CDN ngoài
+    # Khi offline_mode=True và chưa nhúng tĩnh swagger-ui cục bộ,
+    # không được phục vụ HTML gọi CDN ngoài.
     response = client.get("/api/docs")
     assert response.status_code == 404
