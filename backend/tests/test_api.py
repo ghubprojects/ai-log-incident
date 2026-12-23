@@ -107,3 +107,22 @@ def test_external_cdn_swagger_disabled_in_offline_mode() -> None:
     # không được phục vụ HTML gọi CDN ngoài.
     response = client.get("/api/docs")
     assert response.status_code == 404
+
+
+def test_storage_health_endpoint(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "app.services.diagnostic_service.check_database_health",
+        lambda: (True, "ok"),
+    )
+    monkeypatch.setattr(
+        "app.services.diagnostic_service.SlidingWindowStore.ping",
+        lambda self: (True, "ok"),
+    )
+    response = client.get("/api/v1/system/storage-health")
+    assert response.status_code == 200
+    assert response.json() == {
+        "database_connected": True,
+        "database_detail": "ok",
+        "redis_connected": True,
+        "redis_detail": "ok",
+    }

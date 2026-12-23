@@ -99,4 +99,5 @@ Mở trình duyệt truy cập: `http://localhost:8000` (Lược đồ OpenAPI n
 ```powershell
 Copy-Item .env.example .env
 docker compose up -d
+alembic -c backend\alembic.ini upgrade head
 ```

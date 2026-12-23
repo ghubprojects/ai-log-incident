@@ -2,7 +2,9 @@
 
 from functools import lru_cache
 
+from app.cache import SlidingWindowStore
 from app.core.config import settings
+from app.db import check_database_health
 from app.ingestion import LogIngestionPipeline, LogTemplateMiner, default_sanitizer
 from app.rca_engine.topology import ServiceDependencyGraph
 from app.schemas import (
@@ -14,6 +16,7 @@ from app.schemas import (
     LogTemplateSummary,
     RcaLocalizeRequest,
     RcaLocalizeResponse,
+    StorageHealthResponse,
 )
 
 
@@ -43,6 +46,18 @@ def get_system_health() -> HealthResponse:
         offline_mode=settings.offline_mode,
         registered_services=graph.services,
         dependency_count=graph.dependency_count,
+    )
+
+
+def get_storage_health() -> StorageHealthResponse:
+    """Kiểm tra trạng thái kết nối tới PostgreSQL và Redis."""
+    db_ok, db_detail = check_database_health()
+    redis_ok, redis_detail = SlidingWindowStore().ping()
+    return StorageHealthResponse(
+        database_connected=db_ok,
+        database_detail=db_detail,
+        redis_connected=redis_ok,
+        redis_detail=redis_detail,
     )
 
 

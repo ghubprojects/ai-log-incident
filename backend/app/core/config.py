@@ -22,6 +22,7 @@ class Settings(BaseSettings):
 
     redis_host: str = "localhost"
     redis_port: int = 6379
+    redis_window_ttl_seconds: int = 7200
 
     models_dir: Path = PROJECT_ROOT / "models"
     knowledge_base_dir: Path = PROJECT_ROOT / "knowledge_base"

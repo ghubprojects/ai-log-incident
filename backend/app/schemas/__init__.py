@@ -8,7 +8,7 @@ from app.schemas.log import (
     LogTemplateSummary,
 )
 from app.schemas.rca import RcaLocalizeRequest, RcaLocalizeResponse
-from app.schemas.system import HealthResponse
+from app.schemas.system import HealthResponse, StorageHealthResponse
 
 __all__ = [
     "HealthResponse",
@@ -19,4 +19,5 @@ __all__ = [
     "LogTemplateSummary",
     "RcaLocalizeRequest",
     "RcaLocalizeResponse",
+    "StorageHealthResponse",
 ]

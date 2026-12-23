@@ -11,8 +11,10 @@ from app.schemas import (
     LogTemplateSummary,
     RcaLocalizeRequest,
     RcaLocalizeResponse,
+    StorageHealthResponse,
 )
 from app.services.diagnostic_service import (
+    get_storage_health,
     get_system_health,
     list_mined_templates,
     localize_root_cause,
@@ -26,6 +28,11 @@ router = APIRouter(prefix="/api/v1", tags=["diagnostics"])
 @router.get("/health", response_model=HealthResponse)
 def health_check() -> HealthResponse:
     return get_system_health()
+
+
+@router.get("/system/storage-health", response_model=StorageHealthResponse)
+def storage_health_check() -> StorageHealthResponse:
+    return get_storage_health()
 
 
 @router.post("/logs/sanitize-preview", response_model=LogSanitizeResponse)
