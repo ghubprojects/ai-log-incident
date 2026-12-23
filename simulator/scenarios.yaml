@@ -1,0 +1,19 @@
+# Danh mục kịch bản giả lập sự cố lan truyền (Fault Injection Scenarios)
+scenarios:
+  db_pool_exhaustion:
+    root_cause_service: core-database
+    error_category: DB_POOL_EXHAUSTION
+    impacted_services:
+      - query-service
+      - sync-worker
+      - api-gateway
+    suspected_cause: "Cạn kiệt vùng kết nối (Connection Pool) tại core-database do giao dịch giữ khóa lâu"
+    runbook_id: "SOP-001"
+
+  auth_keystore_error:
+    root_cause_service: auth-service
+    error_category: AUTH_FAILURE
+    impacted_services:
+      - api-gateway
+    suspected_cause: "Lỗi nạp kho chứng thư số hoặc hết hạn khóa xác thực tại auth-service"
+    runbook_id: "SOP-002"

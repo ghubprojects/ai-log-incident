@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Hệ thống Ứng dụng AI Phân tích Nhật ký và Hỗ trợ Xử lý Sự cố</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --border: #334155;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --danger: #f87171;
+      --ok: #34d399;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 24px;
+      font-family: "Segoe UI", Tahoma, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 16px;
+      margin-bottom: 24px;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .badge {
+      background: #064e3b;
+      color: var(--ok);
+      border: 1px solid var(--ok);
+      padding: 4px 12px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .badge.error {
+      background: #450a0a;
+      color: var(--danger);
+      border-color: var(--danger);
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+      gap: 20px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 18px;
+    }
+    h1 { font-size: 20px; margin: 0; }
+    h2 { font-size: 16px; margin-top: 0; color: var(--accent); }
+    textarea, input {
+      width: 100%;
+      background: #0b1120;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 10px;
+      font-family: Consolas, monospace;
+      font-size: 13px;
+      margin-bottom: 10px;
+    }
+    button {
+      background: var(--accent);
+      color: #0f172a;
+      border: none;
+      border-radius: 6px;
+      padding: 8px 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+    pre {
+      background: #0b1120;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 12px;
+      overflow-x: auto;
+      font-size: 12.5px;
+      color: #cbd5e1;
+      margin-bottom: 0;
+    }
+    .hint { color: var(--muted); font-size: 13px; margin-top: 4px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Hệ thống Ứng dụng AI Phân tích Nhật ký và Hỗ trợ Xử lý Sự cố</h1>
+      <div class="hint">Tổ Kỹ thuật (C06) – Vận hành độc lập 100% trong mạng nội bộ (Không phụ thuộc CDN ngoài)</div>
+    </div>
+    <span class="badge" id="status-badge">Đang kiểm tra kết nối...</span>
+  </header>
+
+  <div class="grid">
+    <section class="card">
+      <h2>1. Kiểm thử Che mờ Dữ liệu Nhạy cảm (Log Sanitizer)</h2>
+      <textarea id="raw-log" rows="3">PoolTimeoutException: failed acquiring DB connection for citizen_id=001200889911 (token=my_secret_key_99)</textarea>
+      <button id="btn-sanitize" onclick="testSanitize()">Che mờ Dữ liệu Nhạy cảm</button>
+      <pre id="sanitize-out">Nhấn nút để kiểm tra kết quả làm sạch bản ghi nhật ký...</pre>
+    </section>
+
+    <section class="card">
+      <h2>2. Kiểm thử Khoanh vùng Dịch vụ Gây lỗi Gốc (RCA Engine)</h2>
+      <input id="anomalous-list" value="api-gateway, query-service, core-database" />
+      <button id="btn-rca" onclick="testRca()">Khoanh vùng Dịch vụ Lỗi gốc</button>
+      <pre id="rca-out">Nhấn nút để suy luận dịch vụ gây lỗi gốc và phạm vi ảnh hưởng dây chuyền...</pre>
+    </section>
+  </div>
+
+  <script>
+    async function checkHealth() {
+      const badge = document.getElementById('status-badge');
+      try {
+        const res = await fetch('/api/v1/health');
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        badge.classList.remove('error');
+        badge.textContent = data.offline_mode
+          ? `Trực tuyến • 100% Offline (${data.registered_services.length} dịch vụ)`
+          : `Trực tuyến (${data.registered_services.length} dịch vụ)`;
+      } catch (err) {
+        badge.classList.add('error');
+        badge.textContent = `Mất kết nối API (${err.message})`;
+      }
+    }
+
+    async function postJson(url, payload, outputId) {
+      const outEl = document.getElementById(outputId);
+      outEl.textContent = 'Đang xử lý...';
+      try {
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          outEl.textContent = `Lỗi HTTP ${res.status}:\n` + JSON.stringify(data, null, 2);
+          return;
+        }
+        outEl.textContent = JSON.stringify(data, null, 2);
+      } catch (err) {
+        outEl.textContent = `Lỗi kết nối tới máy chủ API: ${err.message}`;
+      }
+    }
+
+    async function testSanitize() {
+      const rawMessage = document.getElementById('raw-log').value;
+      await postJson(
+        '/api/v1/logs/sanitize-preview',
+        { service: 'query-service', level: 'ERROR', raw_message: rawMessage },
+        'sanitize-out'
+      );
+    }
+
+    async function testRca() {
+      const services = document.getElementById('anomalous-list').value
+        .split(',')
+        .map(s => s.trim())
+        .filter(Boolean);
+      await postJson(
+        '/api/v1/rca/localize-preview',
+        { anomalous_services: services },
+        'rca-out'
+      );
+    }
+
+    checkHealth();
+  </script>
+</body>
+</html>

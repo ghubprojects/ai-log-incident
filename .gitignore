@@ -1,0 +1,43 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.venv/
+venv/
+ENV/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Offline Wheelhouse (gói cài đặt ngoại tuyến dung lượng lớn)
+wheelhouse/
+
+# Environment & Secrets
+.env
+*.local
+
+# Local Databases, Runtime Logs & Heavy Model Weights
+data/
+logs/*.log
+*.sqlite3
+*.db
+models/*.onnx
+models/*.gguf
+models/*.bin
+models/*.joblib
+models/*.pkl
+!models/.gitkeep
+
+# Docker volumes
+.docker_data/
+
+# IDE & OS
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store

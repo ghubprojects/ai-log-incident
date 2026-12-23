@@ -1,0 +1,41 @@
+# Sơ đồ phụ thuộc dịch vụ chuẩn (Service Dependency Topology)
+# Nguồn cấu hình duy nhất (Single Source of Truth) cho RCA Engine và Bộ giả lập
+services:
+  - name: api-gateway
+    tier: edge
+    description: Cổng tiếp nhận và điều phối yêu cầu tích hợp API
+  - name: auth-service
+    tier: application
+    description: Dịch vụ xác thực chữ ký số và phiên truy cập
+  - name: query-service
+    tier: application
+    description: Dịch vụ xử lý truy vấn nghiệp vụ cốt lõi
+  - name: sync-worker
+    tier: background
+    description: Tiến trình đồng bộ dữ liệu theo lô
+  - name: redis-cache
+    tier: infrastructure
+    description: Bộ nhớ đệm phiên xác thực và kết quả tra cứu nhanh
+  - name: core-database
+    tier: infrastructure
+    description: Cơ sở dữ liệu quan hệ trung tâm
+
+dependencies:
+  - caller: api-gateway
+    callee: auth-service
+    dependency_type: sync_http
+  - caller: api-gateway
+    callee: query-service
+    dependency_type: sync_http
+  - caller: auth-service
+    callee: redis-cache
+    dependency_type: cache_tcp
+  - caller: query-service
+    callee: redis-cache
+    dependency_type: cache_tcp
+  - caller: query-service
+    callee: core-database
+    dependency_type: db_pool
+  - caller: sync-worker
+    callee: core-database
+    dependency_type: db_pool
