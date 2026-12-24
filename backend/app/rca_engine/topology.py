@@ -105,6 +105,44 @@ class ServiceDependencyGraph:
         """Tổng số cạnh phụ thuộc giữa các dịch vụ."""
         return int(self._graph.number_of_edges())
 
+    def get_nodes(self) -> list[ServiceNode]:
+        """Lấy danh sách toàn bộ nút dịch vụ cùng siêu dữ liệu từ đồ thị."""
+        nodes = [
+            ServiceNode(
+                name=str(name),
+                tier=str(attrs.get("tier", "application")),
+                description=str(attrs.get("description", "")),
+            )
+            for name, attrs in self._graph.nodes(data=True)
+        ]
+        nodes.sort(key=lambda item: item.name)
+        return nodes
+
+    def get_edges(self) -> list[ServiceEdge]:
+        """Lấy danh sách toàn bộ cạnh phụ thuộc có hướng từ đồ thị."""
+        edges = [
+            ServiceEdge(
+                caller=str(caller),
+                callee=str(callee),
+                dependency_type=str(attrs.get("dependency_type", "sync_http")),
+            )
+            for caller, callee, attrs in self._graph.edges(data=True)
+        ]
+        edges.sort(key=lambda item: (item.caller, item.callee))
+        return edges
+
+    def get_descendants(self, service: str) -> set[str]:
+        """Trả về tập các dịch vụ hạ nguồn mà `service` phụ thuộc trực tiếp hoặc bắc cầu."""
+        if service not in self._graph:
+            return set()
+        return set(nx.descendants(self._graph, service))
+
+    def get_ancestors(self, service: str) -> set[str]:
+        """Trả về tập các dịch vụ thượng nguồn phụ thuộc trực tiếp hoặc bắc cầu vào `service`."""
+        if service not in self._graph:
+            return set()
+        return set(nx.ancestors(self._graph, service))
+
     def get_blast_radius(self, root_cause_service: str) -> list[str]:
         """Xác định toàn bộ dịch vụ thượng nguồn có nguy cơ bị ảnh hưởng (Blast Radius)."""
         if root_cause_service not in self._graph:

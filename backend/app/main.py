@@ -5,6 +5,7 @@ from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
+from app.api.incidents import router as incidents_router
 from app.api.logs import router as logs_router
 from app.api.routes import router as api_router
 from app.core.config import settings
@@ -27,6 +28,7 @@ app = FastAPI(
 
 app.include_router(api_router)
 app.include_router(logs_router)
+app.include_router(incidents_router)
 
 if static_dir.exists():
     app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
