@@ -21,6 +21,9 @@ Tài liệu này quy định bộ thuật ngữ chung áp dụng xuyên suốt *
 | **Nguyên nhân nghi ngờ** | `suspected_cause` | Kết luận tóm tắt về nguyên nhân kỹ thuật gây sự cố (dùng `suspected_cause`, không dùng `suspected_reason`). |
 | **Ca sự cố** | `Incident` (`incident_id`) | Hồ sơ một vụ sự cố thực tế đã gom nhóm tương quan; mã định dạng `INC-YYYYMMDD-NNN` (ví dụ: `INC-20261223-001`). |
 | **Quy trình xử lý sự cố chuẩn** | `Runbook` (`runbook_id`) | Tài liệu hướng dẫn khắc phục chuẩn trong `knowledge_base/runbooks/`; mã định dạng `SOP-NNN` (ví dụ: `SOP-001`), tách biệt hoàn toàn với mã ca sự cố `INC-*`. |
+| **Kết quả tư vấn AI sự cố** | `IncidentAdvice` (`incident_advices`) | Bản ghi phân tích và đề xuất khắc phục sinh bất đồng bộ cho một ca sự cố, lưu tóm tắt, giải thích, bước xử lý và trích dẫn `[SOP-NNN#sec-k]`. |
+| **Bộ truy hồi tri thức RAG** | `KnowledgeRetriever` (`KnowledgeChunk`) | Thành phần tìm kiếm lai nội bộ (`BM25 + TF-IDF + Metadata Boost`) trên `knowledge_base/` hoàn toàn không phụ thuộc Internet. |
+| **Động cơ tư vấn nội bộ** | `LocalAdvisorEngine` (`advisor_mode`) | Điều phối RAG và mô hình ngôn ngữ cục bộ `.gguf` (`local_gguf`), tự động hạ cấp sang chế độ có cấu trúc (`structured_fallback`) khi thiếu tệp mô hình hoặc quá ngưỡng chờ. |
 
 ---
 

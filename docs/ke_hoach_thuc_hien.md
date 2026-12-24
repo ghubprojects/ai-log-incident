@@ -26,6 +26,6 @@
 - [x] Phát triển giao diện theo dõi trực quan, cảnh báo sớm, hiển thị kết quả phân tích sự cố và hoàn thiện dự thảo phần phân tích, thiết kế, xây dựng hệ thống của báo cáo (Chương 3, Chương 4).
 
 ### 3. Giai đoạn 3 (Tháng thứ 05 – Tháng thứ 06): Nghiên cứu tích hợp mô hình ngôn ngữ nội bộ, tổ chức thực nghiệm và hoàn thiện hồ sơ đánh giá
-- [ ] Nghiên cứu tích hợp mô hình ngôn ngữ lớn vận hành độc lập trong mạng nội bộ kết hợp tài liệu kỹ thuật để giải thích nhật ký lỗi và đề xuất quy trình khắc phục.
-- [ ] Tổ chức thực nghiệm trên các kịch bản sự cố giả lập, đánh giá độ chính xác, tối ưu hiệu năng xử lý và đóng gói phần mềm vận hành độc lập (không phụ thuộc kết nối Internet).
-- [ ] Hoàn thiện báo cáo tổng kết đề tài (Chương 5, Chương 6), tài liệu hướng dẫn quản trị vận hành và bộ tài liệu, chương trình trình diễn thực nghiệm báo cáo trước Hội đồng đánh giá.
+- [x] Nghiên cứu tích hợp mô hình ngôn ngữ lớn vận hành độc lập trong mạng nội bộ kết hợp tài liệu kỹ thuật để giải thích nhật ký lỗi và đề xuất quy trình khắc phục.
+- [x] Tổ chức thực nghiệm trên các kịch bản sự cố giả lập, đánh giá độ chính xác, tối ưu hiệu năng xử lý và đóng gói phần mềm vận hành độc lập (không phụ thuộc kết nối Internet).
+- [x] Hoàn thiện báo cáo tổng kết đề tài (Chương 5, Chương 6), tài liệu hướng dẫn quản trị vận hành và bộ tài liệu, chương trình trình diễn thực nghiệm báo cáo trước Hội đồng đánh giá.
