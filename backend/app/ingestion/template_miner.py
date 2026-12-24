@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -68,6 +69,7 @@ class LogTemplateMiner:
     ) -> None:
         self._lock = threading.Lock()
         self._state_file = state_file
+        self._last_snapshot_monotonic: float | None = None
         if state_file is not None:
             state_file.parent.mkdir(parents=True, exist_ok=True)
             persistence = FilePersistence(str(state_file))
@@ -119,8 +121,23 @@ class LogTemplateMiner:
         with self._lock:
             return len(self._miner.drain.clusters)
 
-    def save_snapshot(self, reason: str = "manual") -> None:
+    def save_snapshot(
+        self,
+        reason: str = "manual",
+        *,
+        min_interval_seconds: float = 0.0,
+    ) -> bool:
         """Lưu trạng thái cây mẫu Drain3 ra tệp cục bộ nếu đã cấu hình persistence."""
         with self._lock:
-            if self._miner.persistence_handler is not None:
-                self._miner.save_state(reason)
+            if self._miner.persistence_handler is None:
+                return False
+            now = time.monotonic()
+            if (
+                min_interval_seconds > 0
+                and self._last_snapshot_monotonic is not None
+                and (now - self._last_snapshot_monotonic) < min_interval_seconds
+            ):
+                return False
+            self._miner.save_state(reason)
+            self._last_snapshot_monotonic = now
+            return True

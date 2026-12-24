@@ -79,7 +79,7 @@ ai-log-incident/
 
 ## Hướng dẫn Khởi chạy Nhanh (Môi trường Phát triển)
 
-> **Khuyến nghị môi trường:** Sử dụng **Python 3.11 hoặc 3.12** để tương thích tốt nhất với các gói wheel cài đặt ngoại tuyến (`onnxruntime`, `lightgbm`, `drain3`).
+> **Khuyến nghị môi trường:** Sử dụng **Python 3.11 hoặc 3.12** để tương thích tốt nhất với các gói wheel cài đặt ngoại tuyến (`scikit-learn`, `lightgbm`, `drain3`, `llama-cpp-python`).
 
 ### 1. Tạo môi trường ảo Python và cài đặt thư viện
 ```powershell

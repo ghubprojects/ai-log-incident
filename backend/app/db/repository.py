@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -262,8 +262,8 @@ class LogRepository:
         limit: int = 100,
         offset: int = 0,
     ) -> list[LogRecordModel]:
-        """Truy vấn nhật ký theo bộ lọc đa điều kiện, giới hạn tối đa 5000 dòng."""
-        capped_limit = max(1, min(limit, 5000))
+        """Truy vấn nhật ký theo bộ lọc đa điều kiện, giới hạn tối đa 20000 dòng."""
+        capped_limit = max(1, min(limit, 20000))
         safe_offset = max(0, offset)
 
         stmt = self._apply_log_filters(
@@ -281,6 +281,21 @@ class LogRepository:
             .offset(safe_offset)
         )
         return list(session.scalars(stmt).all())
+
+    def get_template_patterns(
+        self, session: Session, template_ids: Iterable[str]
+    ) -> dict[str, str]:
+        """Ánh xạ danh sách `template_id` sang `template_pattern` chuẩn hóa."""
+        unique_ids = sorted({tid.strip() for tid in template_ids if tid and tid.strip()})
+        if not unique_ids:
+            return {}
+        stmt = select(LogTemplateModel.template_id, LogTemplateModel.template_pattern).where(
+            LogTemplateModel.template_id.in_(unique_ids)
+        )
+        return {
+            str(template_id): str(template_pattern)
+            for template_id, template_pattern in session.execute(stmt).all()
+        }
 
     def list_templates(
         self,

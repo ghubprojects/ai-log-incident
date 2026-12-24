@@ -38,6 +38,9 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        WHEELHOUSE_DIR: ${WHEELHOUSE_DIR:-backend/requirements.txt}
+        INSTALL_LLM: ${INSTALL_LLM:-false}
     image: ailog-incident-backend:1.0.0
     container_name: ailog_backend
     restart: unless-stopped
@@ -65,7 +68,7 @@ services:
       - ./models:/app/models:ro
       - ./knowledge_base:/app/knowledge_base:ro
       - backend_data:/app/data
-    mem_limit: 1536m
+    mem_limit: 3072m
 
 volumes:
   postgres_data:

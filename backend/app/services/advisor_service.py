@@ -20,6 +20,7 @@ from app.db import (
     get_session_factory,
     session_scope,
 )
+from app.db.base import vn_now
 from app.ingestion.normalizer import VN_TZ
 from app.llm_advisor import (
     AdvisorConfig,
@@ -90,12 +91,18 @@ class IncidentAdvisorService:
         advice_repository: IncidentAdviceRepository,
         advisor_engine: LocalAdvisorEngine,
         session_factory: sessionmaker[Session] | None = None,
+        pending_stale_seconds: float | None = None,
     ) -> None:
         self.incident_repository = incident_repository
         self.log_repository = log_repository
         self.advice_repository = advice_repository
         self.advisor_engine = advisor_engine
         self._session_factory = session_factory
+        self._pending_stale_seconds = (
+            pending_stale_seconds
+            if pending_stale_seconds is not None
+            else max(60.0, float(settings.llm_timeout_seconds) * 2.0)
+        )
 
     def get_status(self) -> AdvisorStatusOut:
         """Lấy trạng thái sẵn sàng của động cơ AI và kho tri thức RAG."""
@@ -215,8 +222,20 @@ class IncidentAdvisorService:
             latest = self.advice_repository.get_latest_for_incident(
                 session, incident.incident_id
             )
-            if latest is not None and latest.status in {"COMPLETED", "PENDING"}:
-                return to_incident_advice_out(latest, cached=True), None, None
+            if latest is not None:
+                if latest.status == "COMPLETED":
+                    return to_incident_advice_out(latest, cached=True), None, None
+                if latest.status == "PENDING":
+                    anchor = latest.updated_at or latest.created_at
+                    age_seconds = (_to_vn_dt(vn_now()) - _to_vn_dt(anchor)).total_seconds()
+                    if age_seconds < self._pending_stale_seconds:
+                        return to_incident_advice_out(latest, cached=True), None, None
+                    self.advice_repository.mark_failed(
+                        session,
+                        latest.id,
+                        "Tác vụ tư vấn AI trước đó quá hạn hoặc bị gián đoạn; "
+                        "hệ thống tự khởi chạy lại.",
+                    )
 
         status_info = self.advisor_engine.get_status()
         planned_model = (

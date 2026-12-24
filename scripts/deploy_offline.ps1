@@ -30,6 +30,7 @@ if (-not $SkipChecksum -and (Test-Path $ManifestPath)) {
     Write-Host "[1/4] Bo qua kiem tra SHA-256."
 }
 
+$LoadedDockerImages = $false
 $ImagesDir = Join-Path $ResolvedBundle "docker_images"
 if (Test-Path $ImagesDir) {
     $TarFiles = Get-ChildItem -Path $ImagesDir -Filter "*.tar" -File
@@ -41,6 +42,7 @@ if (Test-Path $ImagesDir) {
                 throw "Khong nap duoc Docker image: $($Tar.Name)"
             }
         }
+        $LoadedDockerImages = $true
     }
 } else {
     Write-Host "[2/4] Khong co thu muc docker_images; dung image san co hoac build noi bo."
@@ -56,7 +58,14 @@ try {
     }
 
     Write-Host "[4/4] Khoi dong ngan xep Docker Compose (PostgreSQL + Redis + Backend)..."
-    docker compose up -d
+    if ($LoadedDockerImages) {
+        docker compose up -d --no-build
+    } else {
+        if (Test-Path (Join-Path $ResolvedBundle "offline_wheels_linux")) {
+            $env:WHEELHOUSE_DIR = "offline_wheels_linux"
+        }
+        docker compose up -d
+    }
     if ($LASTEXITCODE -ne 0) {
         throw "Khoi dong docker compose that bai."
     }

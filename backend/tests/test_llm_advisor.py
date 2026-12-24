@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 from pathlib import Path
 
@@ -11,6 +12,7 @@ from app.llm_advisor import (
     KnowledgeRetriever,
     LocalAdvisorEngine,
 )
+from app.llm_advisor.engine import LlamaCppBackend
 from tests.conftest import PROJECT_ROOT
 
 KNOWLEDGE_BASE_DIR = PROJECT_ROOT / "knowledge_base"
@@ -243,3 +245,83 @@ def test_advisor_status_reports_modes_and_knowledge_counts(tmp_path: Path) -> No
     assert ready_status.model_available is True
     assert ready_status.runtime_available is True
     assert ready_status.reason == "ok"
+
+
+def test_local_advisor_serializes_concurrent_calls_and_llamacpp_uses_rlock(
+    tmp_path: Path,
+) -> None:
+    class _ConcurrencyTrackingBackend:
+        def __init__(self) -> None:
+            self._guard = threading.Lock()
+            self.active_calls = 0
+            self.max_concurrent_calls = 0
+            self.total_calls = 0
+
+        @property
+        def model_name(self) -> str:
+            return "mock-concurrent.gguf"
+
+        def generate(
+            self,
+            system_prompt: str,
+            user_prompt: str,
+            *,
+            max_tokens: int,
+            temperature: float,
+        ) -> str:
+            with self._guard:
+                self.active_calls += 1
+                self.total_calls += 1
+                if self.active_calls > self.max_concurrent_calls:
+                    self.max_concurrent_calls = self.active_calls
+            try:
+                time.sleep(0.08)
+                return (
+                    "1. Tóm tắt sự cố:\n"
+                    "Tóm tắt chuẩn [SOP-001#sec-1].\n\n"
+                    "2. Phân tích nguyên nhân gốc & lan truyền:\n"
+                    "Phân tích chuẩn [SOP-001#sec-2].\n\n"
+                    "3. Các bước kiểm tra và khắc phục ưu tiên:\n"
+                    "1. Kiểm tra pg_stat_activity [SOP-001#sec-3].\n"
+                )
+            finally:
+                with self._guard:
+                    self.active_calls -= 1
+
+    backend_instance = LlamaCppBackend(tmp_path / "dummy.gguf")
+    assert isinstance(backend_instance._lock, type(threading.RLock()))
+
+    retriever = KnowledgeRetriever(KNOWLEDGE_BASE_DIR)
+    tracking_backend = _ConcurrencyTrackingBackend()
+    engine = LocalAdvisorEngine(
+        retriever=retriever,
+        config=AdvisorConfig(enabled=True, timeout_seconds=0.02),
+        backend=tracking_backend,
+    )
+
+    try:
+        # Gây timeout trước, sau đó gọi đồng thời từ nhiều luồng ngay lập tức
+        timed_out = engine.advise(_sample_db_incident())
+        assert timed_out.fallback_reason == "llm_timeout"
+
+        engine._config = AdvisorConfig(enabled=True, timeout_seconds=2.0)
+        results: list[str] = []
+        result_lock = threading.Lock()
+
+        def _worker() -> None:
+            res = engine.advise(_sample_db_incident())
+            with result_lock:
+                results.append(res.advisor_mode)
+
+        threads = [threading.Thread(target=_worker) for _ in range(4)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+
+        assert len(results) == 4
+        assert all(mode == "local_gguf" for mode in results)
+        assert tracking_backend.max_concurrent_calls == 1
+        assert tracking_backend.total_calls == 5
+    finally:
+        engine.close()

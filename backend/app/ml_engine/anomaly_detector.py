@@ -139,6 +139,21 @@ class HybridAnomalyDetector:
         exponent = max(-30.0, min(30.0, 6.0 * decision))
         return 1.0 / (1.0 + math.exp(exponent))
 
+    def _is_healthy_high_load_window(self, window: ServiceWindowFeatures) -> bool:
+        """Kiểm tra cửa sổ chỉ tăng lưu lượng INFO hợp lệ để tránh báo động giả theo tải."""
+        if window.error_count != 0 or window.warn_count != 0:
+            return False
+        if window.p95_latency_ms >= self.config.latency_p95_threshold_ms:
+            return False
+        if self._baseline_mean is not None:
+            max_healthy_lat = max(200.0, float(self._baseline_mean[6]) * 3.0)
+            max_healthy_tpls = max(3, int(float(self._baseline_mean[4]) * 2.0 + 1))
+            if window.p95_latency_ms > max_healthy_lat:
+                return False
+            if window.unique_templates > max_healthy_tpls:
+                return False
+        return True
+
     def score_window(self, window: ServiceWindowFeatures) -> AnomalyEvent:
         """Chấm điểm bất thường cho một cửa sổ dịch vụ."""
         stat_score, reasons = self._statistical_assessment(window)
@@ -149,12 +164,16 @@ class HybridAnomalyDetector:
         else:
             ml_score = self._iforest_score(window)
             mode = "hybrid"
-            if ml_score >= 0.65:
-                reasons.append("isolation_forest_outlier")
-            if stat_score > 0.0:
-                final_score = max(stat_score, ml_score)
+            if stat_score == 0.0 and self._is_healthy_high_load_window(window):
+                capped = max(0.0, self.config.anomaly_score_threshold - 0.10)
+                final_score = min(ml_score * 0.45, capped)
             else:
-                final_score = ml_score * 0.75
+                if ml_score >= 0.65:
+                    reasons.append("isolation_forest_outlier")
+                if stat_score > 0.0:
+                    final_score = max(stat_score, ml_score)
+                else:
+                    final_score = ml_score * 0.75
             final_score = round(min(1.0, max(0.0, final_score)), 4)
 
         is_anomaly = final_score >= self.config.anomaly_score_threshold

@@ -135,11 +135,26 @@ if ($IncludeDockerImages) {
 
     Push-Location $TargetDir
     try {
+        $InstallLlmArg = if ($IncludeLlm) { "true" } else { "false" }
         if ($IncludeWheels) {
-            $InstallLlmArg = if ($IncludeLlm) { "true" } else { "false" }
-            docker build --build-arg WHEELHOUSE_DIR=offline_wheels --build-arg INSTALL_LLM=$InstallLlmArg -t ailog-incident-backend:1.0.0 .
+            $LinuxWheelsDir = Join-Path $TargetDir "offline_wheels_linux"
+            New-Item -Path $LinuxWheelsDir -ItemType Directory -Force | Out-Null
+            Write-Host "Tai bo wheel Linux (python:3.11-slim) phuc vu build Docker offline..."
+            docker run --rm -v "${TargetDir}:/bundle" python:3.11-slim `
+                pip download -r /bundle/backend/requirements.txt -d /bundle/offline_wheels_linux
+            if ($LASTEXITCODE -ne 0) {
+                throw "Loi khi tai Python wheels cho Linux container."
+            }
+            if ($IncludeLlm) {
+                docker run --rm -v "${TargetDir}:/bundle" python:3.11-slim `
+                    pip download -r /bundle/backend/requirements-llm.txt -d /bundle/offline_wheels_linux
+                if ($LASTEXITCODE -ne 0) {
+                    throw "Loi khi tai LLM wheel cho Linux container."
+                }
+            }
+            docker build --build-arg WHEELHOUSE_DIR=offline_wheels_linux --build-arg INSTALL_LLM=$InstallLlmArg -t ailog-incident-backend:1.0.0 .
         } else {
-            docker build -t ailog-incident-backend:1.0.0 .
+            docker build --build-arg INSTALL_LLM=$InstallLlmArg -t ailog-incident-backend:1.0.0 .
         }
         if ($LASTEXITCODE -ne 0) { throw "Docker build that bai." }
 

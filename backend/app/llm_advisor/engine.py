@@ -109,7 +109,7 @@ class LlamaCppBackend:
         self._model_file = model_file
         self._n_ctx = max(512, n_ctx)
         self._n_threads = max(1, n_threads)
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._llm: Any = None
 
     @property
@@ -147,15 +147,16 @@ class LlamaCppBackend:
         temperature: float,
     ) -> str:
         """Sinh phản hồi tiếng Việt từ cặp system/user prompt theo chế độ chat completion."""
-        llm = self._ensure_loaded()
-        response = llm.create_chat_completion(
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-            max_tokens=max(64, max_tokens),
-            temperature=max(0.0, temperature),
-        )
+        with self._lock:
+            llm = self._ensure_loaded()
+            response = llm.create_chat_completion(
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                max_tokens=max(64, max_tokens),
+                temperature=max(0.0, temperature),
+            )
         choices = response.get("choices") or []
         if not choices:
             return ""
@@ -324,6 +325,8 @@ class LocalAdvisorEngine:
         self._config = config or AdvisorConfig()
         self._injected_backend = backend
         self._default_backend: LlamaCppBackend | None = None
+        self._backend_lock = threading.Lock()
+        self._executor: ThreadPoolExecutor | None = None
 
     def get_status(self) -> AdvisorStatus:
         """Trả về trạng thái cấu hình, tệp trọng số `.gguf` và kho tri thức hiện hành."""
@@ -399,15 +402,32 @@ class LocalAdvisorEngine:
     def _resolve_backend(self) -> LocalLLMBackend:
         if self._injected_backend is not None:
             return self._injected_backend
-        if self._default_backend is None:
-            if self._config.model_file is None:
-                raise FileNotFoundError("Chưa cấu hình đường dẫn tệp mô hình GGUF.")
-            self._default_backend = LlamaCppBackend(
-                self._config.model_file,
-                n_ctx=self._config.n_ctx,
-                n_threads=self._config.n_threads,
-            )
-        return self._default_backend
+        with self._backend_lock:
+            if self._default_backend is None:
+                if self._config.model_file is None:
+                    raise FileNotFoundError("Chưa cấu hình đường dẫn tệp mô hình GGUF.")
+                self._default_backend = LlamaCppBackend(
+                    self._config.model_file,
+                    n_ctx=self._config.n_ctx,
+                    n_threads=self._config.n_threads,
+                )
+            return self._default_backend
+
+    def _get_executor(self) -> ThreadPoolExecutor:
+        with self._backend_lock:
+            if self._executor is None:
+                self._executor = ThreadPoolExecutor(
+                    max_workers=1,
+                    thread_name_prefix="local-llm",
+                )
+            return self._executor
+
+    def close(self) -> None:
+        """Giải phóng ThreadPoolExecutor dùng chung cho suy luận Local LLM."""
+        with self._backend_lock:
+            if self._executor is not None:
+                self._executor.shutdown(wait=False, cancel_futures=True)
+                self._executor = None
 
     def _build_structured_sections(
         self,
@@ -521,8 +541,7 @@ class LocalAdvisorEngine:
         if status.active_mode == "local_gguf":
             try:
                 backend = self._resolve_backend()
-                executor = ThreadPoolExecutor(max_workers=1)
-                future = executor.submit(
+                future = self._get_executor().submit(
                     backend.generate,
                     prompt.system_prompt,
                     prompt.user_prompt,
@@ -531,8 +550,9 @@ class LocalAdvisorEngine:
                 )
                 try:
                     llm_raw = future.result(timeout=max(0.01, self._config.timeout_seconds))
-                finally:
-                    executor.shutdown(wait=False, cancel_futures=True)
+                except TimeoutError:
+                    future.cancel()
+                    raise
 
                 sanitized_llm = default_sanitizer.sanitize(llm_raw).sanitized_message.strip()
                 if sanitized_llm:

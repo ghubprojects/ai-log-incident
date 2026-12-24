@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timedelta
 from functools import lru_cache
 
@@ -37,6 +38,8 @@ from app.schemas import (
 )
 from app.services.advisor_service import to_incident_advice_out
 from app.services.diagnostic_service import get_service_topology_graph
+
+logger = logging.getLogger(__name__)
 
 
 def _to_vn_dt(value: datetime) -> datetime:
@@ -132,6 +135,7 @@ class IncidentAnalysisService:
         if not logs:
             return AnalysisRunResponse(
                 logs_analyzed=0,
+                logs_truncated=False,
                 windows_evaluated=0,
                 anomalies_detected=0,
                 clusters_formed=0,
@@ -139,6 +143,19 @@ class IncidentAnalysisService:
                 incidents_updated=0,
                 incidents=[],
             )
+
+        logs_truncated = len(logs) >= request.limit
+        if logs_truncated:
+            logger.warning(
+                "Truy vấn phân tích chạm giới hạn %d bản ghi trong %d phút gần nhất; "
+                "các bản ghi cũ hơn có thể bị cắt bớt.",
+                request.limit,
+                request.lookback_minutes,
+            )
+
+        template_patterns = self.log_repository.get_template_patterns(
+            session, {row.template_id for row in logs}
+        )
 
         windows = self.feature_extractor.extract(logs, window_seconds=request.window_seconds)
         events = self.anomaly_detector.detect(windows)
@@ -164,9 +181,16 @@ class IncidentAnalysisService:
                 and cluster_start <= _to_vn_dt(row.timestamp) <= cluster_end
             ]
 
-            classification = self.error_classifier.classify_logs(
-                cluster_logs if cluster_logs else logs
-            )
+            classification_inputs = [
+                {
+                    "level": row.level,
+                    "service": row.service,
+                    "template_pattern": template_patterns.get(row.template_id, ""),
+                    "sanitized_message": row.sanitized_message,
+                }
+                for row in (cluster_logs if cluster_logs else logs)
+            ]
+            classification = self.error_classifier.classify_logs(classification_inputs)
             analysis = self.localizer.analyze(cluster, classification)
 
             incident_row, created = self.incident_repository.create_or_update_incident(
@@ -213,6 +237,7 @@ class IncidentAnalysisService:
 
         return AnalysisRunResponse(
             logs_analyzed=len(logs),
+            logs_truncated=logs_truncated,
             windows_evaluated=len(windows),
             anomalies_detected=len(anomalies),
             clusters_formed=len(clusters),

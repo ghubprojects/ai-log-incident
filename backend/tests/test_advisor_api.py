@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -20,7 +21,9 @@ from app.db import (
     LogRepository,
     create_db_engine,
     get_db_session,
+    session_scope,
 )
+from app.db.base import vn_now
 from app.ingestion import LogIngestionPipeline, LogTemplateMiner
 from app.llm_advisor import AdvisorConfig, KnowledgeRetriever, LocalAdvisorEngine
 from app.main import app
@@ -274,6 +277,63 @@ def test_advisor_endpoints_404_and_503_handling(tmp_path: Path) -> None:
         app.dependency_overrides[get_db_session] = lambda: _FailingSession()
         assert client.post("/api/v1/incidents/INC-20261224-001/advise").status_code == 503
         assert client.get("/api/v1/incidents/INC-20261224-001/advice").status_code == 503
+    finally:
+        app.dependency_overrides.clear()
+        engine.dispose()
+
+
+def test_stale_pending_advice_auto_recovers_on_requeue(tmp_path: Path) -> None:
+    engine, factory, log_service, incident_service, advisor_service = _setup_advisor_env(tmp_path)
+    advisor_service._pending_stale_seconds = 30.0
+    generate_log_records = load_simulator_generator()
+
+    def _override_session() -> Iterator[Session]:
+        session = factory()
+        try:
+            yield session
+        finally:
+            session.close()
+
+    app.dependency_overrides[get_db_session] = _override_session
+    app.dependency_overrides[get_log_service] = lambda: log_service
+    app.dependency_overrides[get_incident_service] = lambda: incident_service
+    app.dependency_overrides[get_advisor_service] = lambda: advisor_service
+    try:
+        records = generate_log_records(scenario="db_pool_exhaustion", count=40, seed=42)
+        assert client.post("/api/v1/logs/ingest", json={"records": records}).status_code == 201
+        incident_id = client.post("/api/v1/analysis/run", json={}).json()["incidents"][0][
+            "incident_id"
+        ]
+
+        advice_repo = IncidentAdviceRepository()
+        with session_scope(factory) as session:
+            stale_row = advice_repo.create_pending(
+                session,
+                incident_id=incident_id,
+                advisor_mode="local_gguf",
+                model_name="qwen2.5-1.5b-instruct-q4_k_m.gguf",
+            )
+            stale_time = vn_now() - timedelta(minutes=5)
+            stale_row.created_at = stale_time
+            stale_row.updated_at = stale_time
+            stale_id = stale_row.id
+
+        requeue_res = client.post(f"/api/v1/incidents/{incident_id}/advise")
+        assert requeue_res.status_code == 202
+        requeued = requeue_res.json()
+        assert requeued["id"] > stale_id
+        assert requeued["cached"] is False
+
+        with session_scope(factory) as session:
+            old_row = advice_repo.get_by_id(session, stale_id)
+            assert old_row is not None
+            assert old_row.status == "FAILED"
+            assert old_row.error_message is not None
+
+        latest_res = client.get(f"/api/v1/incidents/{incident_id}/advice")
+        assert latest_res.status_code == 200
+        assert latest_res.json()["id"] == requeued["id"]
+        assert latest_res.json()["status"] == "COMPLETED"
     finally:
         app.dependency_overrides.clear()
         engine.dispose()

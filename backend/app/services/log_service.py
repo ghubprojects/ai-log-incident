@@ -93,7 +93,10 @@ class LogIngestionService:
         session.commit()
 
         try:
-            self.pipeline.template_miner.save_snapshot(reason="ingest_batch")
+            self.pipeline.template_miner.save_snapshot(
+                reason="ingest_batch",
+                min_interval_seconds=10.0,
+            )
         except Exception as exc:
             logger.warning("Không thể lưu snapshot Drain3 cục bộ: %s", exc)
 

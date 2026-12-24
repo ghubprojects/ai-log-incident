@@ -229,3 +229,39 @@ def test_fitted_detector_does_not_flag_isolated_one_percent_error() -> None:
     event = detector.score_window(minor_glitch_window)
     assert event.is_anomaly is False
     assert event.anomaly_score < 0.55
+
+
+def test_fitted_detector_does_not_flag_high_load_healthy_info_window() -> None:
+    generate_log_records = load_simulator_generator()
+    pipeline = LogIngestionPipeline()
+    extractor = WindowFeatureExtractor()
+
+    train_windows: list[ServiceWindowFeatures] = []
+    for seed in range(1, 21):
+        processed = pipeline.process_batch(
+            generate_log_records(scenario="normal", count=24, seed=seed)
+        )
+        train_windows.extend(extractor.extract(processed, window_seconds=60))
+
+    detector = HybridAnomalyDetector().fit(train_windows)
+    base_ts = datetime(2026, 12, 24, 9, 0, 0, tzinfo=VN_TZ)
+    high_load_healthy = ServiceWindowFeatures(
+        service="query-service",
+        window_start=base_ts,
+        window_end=base_ts + timedelta(seconds=60),
+        total_count=200,
+        error_count=0,
+        warn_count=0,
+        error_rate=0.0,
+        warn_rate=0.0,
+        unique_templates=2,
+        template_entropy=0.8,
+        p95_latency_ms=40.0,
+        template_ids=("T0001", "T0002"),
+        trace_ids=(),
+        first_error_at=None,
+    )
+    event = detector.score_window(high_load_healthy)
+    assert event.is_anomaly is False
+    assert event.anomaly_score < 0.55
+    assert "isolation_forest_outlier" not in event.reasons

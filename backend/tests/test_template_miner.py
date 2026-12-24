@@ -77,3 +77,14 @@ def test_drain3_state_persistence_roundtrip(tmp_path: Path) -> None:
     assert t1_next.occurrence_count == 2
     assert t2_next.template_id == t2.template_id
     assert t2_next.occurrence_count == 2
+
+
+def test_drain3_save_snapshot_respects_min_interval(tmp_path: Path) -> None:
+    state_file = tmp_path / "throttled" / "drain3_state.bin"
+    miner = LogTemplateMiner(state_file=state_file)
+    miner.mine("GET /api/v1/verify status=200 latency_ms=12 trace_id=tr-100001")
+
+    assert miner.save_snapshot(reason="first", min_interval_seconds=60.0) is True
+    assert state_file.exists()
+    assert miner.save_snapshot(reason="second", min_interval_seconds=60.0) is False
+    assert miner.save_snapshot(reason="forced", min_interval_seconds=0.0) is True

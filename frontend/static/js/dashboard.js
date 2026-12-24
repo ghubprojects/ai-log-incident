@@ -1033,7 +1033,7 @@ async function loadStoredTemplates() {
   const tbody = document.getElementById('templates-tbody');
   const kpiTemplates = document.getElementById('kpi-templates');
   try {
-    const res = await fetch('/api/v1/templates?limit=50');
+    const res = await fetch('/api/v1/templates?limit=500');
     const data = await res.json();
     if (!res.ok) {
       renderEmptyRow(tbody, 4, data.detail || 'Chưa thể tải danh mục mẫu từ PostgreSQL.');

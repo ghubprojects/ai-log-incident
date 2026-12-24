@@ -13,7 +13,7 @@ class AnalysisRunRequest(BaseModel):
     lookback_minutes: int = Field(default=60, ge=1, le=1440)
     window_seconds: int = Field(default=60, ge=10, le=3600)
     correlation_window_seconds: int = Field(default=120, ge=10, le=1800)
-    limit: int = Field(default=1000, ge=10, le=5000)
+    limit: int = Field(default=5000, ge=10, le=20000)
 
 
 class AnomalyEventOut(BaseModel):
@@ -67,6 +67,7 @@ class IncidentStatusUpdateRequest(BaseModel):
 
 class AnalysisRunResponse(BaseModel):
     logs_analyzed: int
+    logs_truncated: bool = False
     windows_evaluated: int
     anomalies_detected: int
     clusters_formed: int

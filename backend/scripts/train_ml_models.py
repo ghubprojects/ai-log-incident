@@ -42,6 +42,7 @@ SCENARIO_SPECS: dict[str, tuple[str, ErrorCategory, str]] = {
     "auth_keystore_error": ("auth-service", ErrorCategory.AUTH_FAILURE, "SOP-002"),
     "redis_oom_eviction": ("redis-cache", ErrorCategory.RESOURCE_SATURATION, "SOP-003"),
     "query_upstream_timeout": ("query-service", ErrorCategory.UPSTREAM_TIMEOUT, "SOP-004"),
+    "network_partition_error": ("sync-worker", ErrorCategory.NETWORK_ERROR, "SOP-005"),
 }
 
 _NETWORK_ERROR_SAMPLES: tuple[str, ...] = (
@@ -86,30 +87,33 @@ def train_and_evaluate(
     pipeline = LogIngestionPipeline()
     extractor = WindowFeatureExtractor()
 
-    # 1. Huấn luyện HybridAnomalyDetector (chỉ dùng dữ liệu bình thường)
+    # 1. Huấn luyện HybridAnomalyDetector (chỉ dùng dữ liệu bình thường đa mức tải)
     train_normal_windows: list[Any] = []
+    load_counts = (24, 48, 96, 180)
     for seed in range(1, train_normal_seeds + 1):
+        count = load_counts[seed % len(load_counts)]
         processed = pipeline.process_batch(
-            sim.generate_log_records(scenario="normal", count=24, seed=seed)
+            sim.generate_log_records(scenario="normal", count=count, seed=seed)
         )
         train_normal_windows.extend(extractor.extract(processed, window_seconds=60))
 
     detector = HybridAnomalyDetector().fit(train_normal_windows)
 
-    # 2. Huấn luyện ErrorClassifier (LightGBM + TF-IDF)
+    # 2. Huấn luyện ErrorClassifier (LightGBM + TF-IDF) với tỷ lệ 5 lớp cân bằng 1:1:1:1:1
     train_texts: list[str] = []
     train_labels: list[ErrorCategory] = []
     for seed in range(1, train_error_seeds + 1):
         for scenario, (_, category, _) in SCENARIO_SPECS.items():
-            processed = pipeline.process_batch(
-                sim.generate_log_records(scenario=scenario, count=32, seed=seed)
-            )
-            train_texts.append(_extract_error_summary(processed))
-            train_labels.append(category)
-
-        net_sample = _NETWORK_ERROR_SAMPLES[seed % len(_NETWORK_ERROR_SAMPLES)]
-        train_texts.append(f"{net_sample} port={5400 + seed}")
-        train_labels.append(ErrorCategory.NETWORK_ERROR)
+            if scenario == "network_partition_error" and seed % 2 == 0:
+                net_sample = _NETWORK_ERROR_SAMPLES[(seed // 2) % len(_NETWORK_ERROR_SAMPLES)]
+                train_texts.append(f"{net_sample} port={5400 + seed}")
+                train_labels.append(category)
+            else:
+                processed = pipeline.process_batch(
+                    sim.generate_log_records(scenario=scenario, count=32, seed=seed)
+                )
+                train_texts.append(_extract_error_summary(processed))
+                train_labels.append(category)
 
     classifier = ErrorClassifier().fit(train_texts, train_labels)
 

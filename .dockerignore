@@ -13,4 +13,5 @@ data/*.db
 data/*.sqlite3
 data/*.bin
 logs/*.log
+models/*.gguf
 !models/.gitkeep
