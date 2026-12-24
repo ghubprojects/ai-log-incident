@@ -11,6 +11,7 @@ from app.core.config import settings
 from app.db import (
     AnomalyEventModel,
     AnomalyRepository,
+    IncidentAdviceRepository,
     IncidentModel,
     IncidentRepository,
     LogRepository,
@@ -34,6 +35,7 @@ from app.schemas import (
     TopologyNodeOut,
     TopologyResponse,
 )
+from app.services.advisor_service import to_incident_advice_out
 from app.services.diagnostic_service import get_service_topology_graph
 
 
@@ -107,10 +109,12 @@ class IncidentAnalysisService:
         anomaly_detector: HybridAnomalyDetector,
         error_classifier: ErrorClassifier,
         localizer: MultiSignalRootCauseLocalizer,
+        advice_repository: IncidentAdviceRepository | None = None,
     ) -> None:
         self.log_repository = log_repository
         self.anomaly_repository = anomaly_repository
         self.incident_repository = incident_repository
+        self.advice_repository = advice_repository or IncidentAdviceRepository()
         self.feature_extractor = feature_extractor
         self.anomaly_detector = anomaly_detector
         self.error_classifier = error_classifier
@@ -255,11 +259,17 @@ class IncidentAnalysisService:
         runbook = (
             self.localizer.runbook_catalog.get(row.runbook_id) if row.runbook_id else None
         )
+        latest_advice = self.advice_repository.get_latest_for_incident(session, row.incident_id)
         summary = _to_incident_summary(row)
         return IncidentDetailOut(
             **summary.model_dump(),
             anomaly_events=[_to_anomaly_event_out(ev) for ev in events],
             runbook=_to_runbook_out(runbook),
+            latest_advice=(
+                to_incident_advice_out(latest_advice, cached=True)
+                if latest_advice is not None
+                else None
+            ),
         )
 
     def update_incident_status(

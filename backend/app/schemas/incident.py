@@ -6,6 +6,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from app.schemas.advisor import IncidentAdviceOut
+
 
 class AnalysisRunRequest(BaseModel):
     lookback_minutes: int = Field(default=60, ge=1, le=1440)
@@ -56,6 +58,7 @@ class IncidentSummaryOut(BaseModel):
 class IncidentDetailOut(IncidentSummaryOut):
     anomaly_events: list[AnomalyEventOut]
     runbook: RunbookOut | None = None
+    latest_advice: IncidentAdviceOut | None = None
 
 
 class IncidentStatusUpdateRequest(BaseModel):

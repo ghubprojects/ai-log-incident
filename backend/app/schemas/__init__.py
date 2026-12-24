@@ -1,5 +1,11 @@
 """Lược đồ dữ liệu (Pydantic Schemas) chuẩn hóa theo từ điển thuật ngữ chung."""
 
+from app.schemas.advisor import (
+    AdviceGenerateRequest,
+    AdvisorCitationOut,
+    AdvisorStatusOut,
+    IncidentAdviceOut,
+)
 from app.schemas.incident import (
     AnalysisRunRequest,
     AnalysisRunResponse,
@@ -30,10 +36,14 @@ from app.schemas.rca import RcaLocalizeRequest, RcaLocalizeResponse
 from app.schemas.system import HealthResponse, StorageHealthResponse
 
 __all__ = [
+    "AdviceGenerateRequest",
+    "AdvisorCitationOut",
+    "AdvisorStatusOut",
     "AnalysisRunRequest",
     "AnalysisRunResponse",
     "AnomalyEventOut",
     "HealthResponse",
+    "IncidentAdviceOut",
     "IncidentDetailOut",
     "IncidentStatusUpdateRequest",
     "IncidentSummaryOut",

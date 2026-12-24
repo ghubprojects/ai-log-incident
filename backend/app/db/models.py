@@ -144,3 +144,47 @@ class AnomalyEventModel(Base):
     detected_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=vn_now
     )
+
+
+class IncidentAdviceModel(Base):
+    """Kết quả tư vấn xử lý sự cố được sinh bất đồng bộ từ RAG + Local LLM."""
+
+    __tablename__ = "incident_advices"
+    __table_args__ = (
+        Index("ix_incident_advices_incident_created", "incident_id", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(BIGINT_PK, primary_key=True, autoincrement=True)
+    incident_id: Mapped[str] = mapped_column(
+        String(32),
+        ForeignKey("incidents.incident_id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    status: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="PENDING", index=True
+    )
+    advisor_mode: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="structured_fallback"
+    )
+    model_name: Mapped[str] = mapped_column(
+        String(128), nullable=False, default="structured-rag-v1"
+    )
+    summary: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    root_cause_explanation: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    recommended_steps: Mapped[list[str]] = mapped_column(
+        JSON_COMPAT, nullable=False, default=list
+    )
+    citations: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSON_COMPAT, nullable=False, default=list
+    )
+    raw_response: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    fallback_reason: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    latency_ms: Mapped[float | None] = mapped_column(Float, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=vn_now
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=vn_now, onupdate=vn_now
+    )

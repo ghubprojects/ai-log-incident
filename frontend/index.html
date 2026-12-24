@@ -17,6 +17,7 @@
       <span class="badge" id="status-badge">API: Đang kiểm tra...</span>
       <span class="badge warn" id="db-badge">PostgreSQL: Đang kiểm tra...</span>
       <span class="badge warn" id="redis-badge">Redis: Đang kiểm tra...</span>
+      <span class="badge warn" id="advisor-badge">AI Advisor: Đang kiểm tra...</span>
     </div>
   </header>
 
@@ -128,6 +129,40 @@
             <h3 id="sop-title">Quy trình Xử lý Chuẩn (SOP)</h3>
             <ol id="sop-steps" class="sop-steps"></ol>
             <pre id="sop-content">Chưa có quy trình SOP được liên kết.</pre>
+          </div>
+        </div>
+
+        <div class="advisor-panel" id="advisor-panel">
+          <div class="advisor-header">
+            <div class="advisor-title-row">
+              <h3>Trợ lý AI Tư vấn Khắc phục (LLM + RAG Nội bộ)</h3>
+              <span class="pill mode-pending" id="advisor-mode-pill">Chưa phân tích</span>
+            </div>
+            <div class="btn-row" style="margin-bottom: 0;">
+              <button id="btn-generate-advice">Đề xuất hướng xử lý AI</button>
+              <button id="btn-refresh-advice" class="secondary">Phân tích lại</button>
+            </div>
+          </div>
+          <div id="advisor-meta" class="advisor-meta">
+            Chọn một ca sự cố và bấm "Đề xuất hướng xử lý AI" để sinh phân tích kèm trích dẫn SOP nội bộ.
+          </div>
+          <div id="advisor-body" class="advisor-body hidden">
+            <div class="advisor-block">
+              <h4>Tóm tắt sự cố</h4>
+              <div id="advisor-summary" class="advisor-text"></div>
+            </div>
+            <div class="advisor-block">
+              <h4>Phân tích nguyên nhân gốc &amp; lan truyền</h4>
+              <div id="advisor-explanation" class="advisor-text"></div>
+            </div>
+            <div class="advisor-block">
+              <h4>Các bước kiểm tra và khắc phục ưu tiên</h4>
+              <ol id="advisor-steps" class="sop-steps"></ol>
+            </div>
+            <div class="advisor-block">
+              <h4>Nguồn SOP &amp; Tài liệu trích dẫn</h4>
+              <div id="advisor-citations" class="citation-list"></div>
+            </div>
           </div>
         </div>
       </section>

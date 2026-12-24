@@ -38,6 +38,7 @@ def test_alembic_upgrade_downgrade_roundtrip(tmp_path: Path) -> None:
         "log_records",
         "incidents",
         "anomaly_events",
+        "incident_advices",
     }
 
     command.upgrade(cfg, "head")

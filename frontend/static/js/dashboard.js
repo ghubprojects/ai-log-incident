@@ -11,6 +11,7 @@ const state = {
   selectedIncidentId: null,
   selectedDetail: null,
   activeTab: 'tab-incidents',
+  advicePollTimer: null,
 };
 
 function el(tag, attrs = {}, text = null) {
@@ -133,6 +134,31 @@ async function checkStorageHealth() {
   } catch (err) {
     setBadge(dbBadge, 'error', 'PostgreSQL: Lỗi kiểm tra');
     setBadge(redisBadge, 'error', 'Redis: Lỗi kiểm tra');
+  }
+}
+
+async function checkAdvisorStatus() {
+  const badge = document.getElementById('advisor-badge');
+  if (!badge) return;
+  try {
+    const res = await fetch('/api/v1/advisor/status');
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    if (data.active_mode === 'local_gguf') {
+      setBadge(
+        badge,
+        'ok',
+        `AI Advisor: Local GGUF (${data.knowledge_documents} tài liệu)`
+      );
+    } else {
+      setBadge(
+        badge,
+        'warn',
+        `AI Advisor: RAG Fallback (${data.knowledge_documents} tài liệu)`
+      );
+    }
+  } catch (err) {
+    setBadge(badge, 'error', 'AI Advisor: Lỗi kiểm tra');
   }
 }
 
@@ -408,6 +434,164 @@ function renderEmptyDetail() {
   document.getElementById('sop-title').textContent = 'Quy trình Xử lý Chuẩn (SOP)';
   document.getElementById('sop-steps').replaceChildren();
   document.getElementById('sop-content').textContent = 'Chưa có quy trình SOP được liên kết.';
+  clearAdvicePolling();
+  renderEmptyAdvice(
+    'Chọn một ca sự cố và bấm "Đề xuất hướng xử lý AI" để sinh phân tích kèm trích dẫn SOP nội bộ.'
+  );
+}
+
+function clearAdvicePolling() {
+  if (state.advicePollTimer !== null) {
+    window.clearTimeout(state.advicePollTimer);
+    state.advicePollTimer = null;
+  }
+}
+
+function renderEmptyAdvice(message) {
+  const pill = document.getElementById('advisor-mode-pill');
+  const meta = document.getElementById('advisor-meta');
+  const body = document.getElementById('advisor-body');
+  if (!pill || !meta || !body) return;
+  pill.className = 'pill mode-pending';
+  pill.textContent = 'Chưa phân tích';
+  meta.textContent = message;
+  body.classList.add('hidden');
+  document.getElementById('advisor-summary').textContent = '';
+  document.getElementById('advisor-explanation').textContent = '';
+  document.getElementById('advisor-steps').replaceChildren();
+  document.getElementById('advisor-citations').replaceChildren();
+}
+
+function renderAdvice(advice) {
+  if (!advice) {
+    renderEmptyAdvice(
+      'Chưa có kết quả tư vấn AI cho ca sự cố này. Bấm "Đề xuất hướng xử lý AI" để khởi chạy bất đồng bộ.'
+    );
+    return;
+  }
+
+  const pill = document.getElementById('advisor-mode-pill');
+  const meta = document.getElementById('advisor-meta');
+  const body = document.getElementById('advisor-body');
+  if (!pill || !meta || !body) return;
+
+  if (advice.status === 'PENDING') {
+    pill.className = 'pill mode-pending';
+    pill.textContent = 'ĐANG XỬ LÝ (PENDING)';
+    meta.textContent = `Đang chạy truy hồi RAG + phân tích trên nền (${advice.advisor_mode})...`;
+    body.classList.add('hidden');
+    return;
+  }
+
+  if (advice.status === 'FAILED') {
+    pill.className = 'pill mode-failed';
+    pill.textContent = 'THẤT BẠI (FAILED)';
+    meta.textContent = `Không thể sinh tư vấn AI: ${advice.error_message || 'Lỗi không xác định'}`;
+    body.classList.add('hidden');
+    return;
+  }
+
+  const isGguf = advice.advisor_mode === 'local_gguf';
+  pill.className = `pill ${isGguf ? 'mode-gguf' : 'mode-fallback'}`;
+  pill.textContent = isGguf ? `LOCAL GGUF (${advice.model_name})` : `RAG FALLBACK (${advice.model_name})`;
+
+  const latencyLabel = advice.latency_ms !== null && advice.latency_ms !== undefined ? `${advice.latency_ms}ms` : '-';
+  const cacheLabel = advice.cached ? 'từ bộ đệm DB' : 'mới phân tích';
+  const fallbackInfo = advice.fallback_reason ? ` | lý do fallback: ${advice.fallback_reason}` : '';
+  meta.textContent = `Trạng thái: COMPLETED (${cacheLabel}) | Thời gian: ${latencyLabel}${fallbackInfo}`;
+
+  document.getElementById('advisor-summary').textContent = advice.summary || '-';
+  document.getElementById('advisor-explanation').textContent = advice.root_cause_explanation || '-';
+
+  const stepsEl = document.getElementById('advisor-steps');
+  stepsEl.replaceChildren();
+  for (const step of advice.recommended_steps || []) {
+    stepsEl.appendChild(el('li', {}, step));
+  }
+
+  const citEl = document.getElementById('advisor-citations');
+  citEl.replaceChildren();
+  const citations = advice.citations || [];
+  if (!citations.length) {
+    citEl.appendChild(el('span', { className: 'hint' }, 'Không có trích dẫn SOP đi kèm.'));
+  } else {
+    for (const cit of citations) {
+      citEl.appendChild(
+        el(
+          'span',
+          { className: 'citation-chip', title: cit.title },
+          `[${cit.chunk_id}] ${cit.section_heading} (score=${cit.score})`
+        )
+      );
+    }
+  }
+
+  body.classList.remove('hidden');
+}
+
+function pollAdviceResult(incidentId, attempt = 0) {
+  clearAdvicePolling();
+  if (attempt >= 15 || state.selectedIncidentId !== incidentId) {
+    if (attempt >= 15) {
+      setNotice('incident-notice', 'Tác vụ AI vẫn đang chạy nền, vui lòng bấm "Tải lại Sự cố" sau ít giây.', 'warn');
+    }
+    return;
+  }
+  state.advicePollTimer = window.setTimeout(async () => {
+    try {
+      const res = await fetch(`/api/v1/incidents/${encodeURIComponent(incidentId)}/advice`);
+      if (!res.ok) {
+        pollAdviceResult(incidentId, attempt + 1);
+        return;
+      }
+      const advice = await res.json();
+      if (state.selectedIncidentId !== incidentId) return;
+      renderAdvice(advice);
+      if (advice.status === 'PENDING') {
+        pollAdviceResult(incidentId, attempt + 1);
+      }
+    } catch (_err) {
+      pollAdviceResult(incidentId, attempt + 1);
+    }
+  }, 1000);
+}
+
+async function requestIncidentAdvice(forceRefresh = false) {
+  if (!state.selectedIncidentId) {
+    setNotice('incident-notice', 'Vui lòng chọn một ca sự cố trước khi chạy Trợ lý AI.', 'error');
+    return;
+  }
+  const btnGen = document.getElementById('btn-generate-advice');
+  const btnRef = document.getElementById('btn-refresh-advice');
+  btnGen.disabled = true;
+  btnRef.disabled = true;
+  const targetId = state.selectedIncidentId;
+  clearAdvicePolling();
+
+  try {
+    const res = await fetch(
+      `/api/v1/incidents/${encodeURIComponent(targetId)}/advise`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ force_refresh: Boolean(forceRefresh) }),
+      }
+    );
+    const data = await res.json();
+    if (!res.ok) {
+      setNotice('incident-notice', data.detail || `Lỗi HTTP ${res.status}`, 'error');
+      return;
+    }
+    renderAdvice(data);
+    if (data.status === 'PENDING') {
+      pollAdviceResult(targetId, 0);
+    }
+  } catch (err) {
+    setNotice('incident-notice', `Lỗi khi gọi API tư vấn AI: ${err.message}`, 'error');
+  } finally {
+    btnGen.disabled = false;
+    btnRef.disabled = false;
+  }
 }
 
 async function selectIncident(incidentId) {
@@ -498,6 +682,12 @@ function renderIncidentDetail(detail) {
   } else {
     sopTitle.textContent = 'Quy trình Xử lý Chuẩn (SOP)';
     sopContent.textContent = 'Chưa có quy trình SOP tương ứng.';
+  }
+
+  clearAdvicePolling();
+  renderAdvice(detail.latest_advice || null);
+  if (detail.latest_advice && detail.latest_advice.status === 'PENDING') {
+    pollAdviceResult(detail.incident_id, 0);
   }
 }
 
@@ -967,6 +1157,12 @@ document.addEventListener('DOMContentLoaded', () => {
   document
     .getElementById('btn-status-reopen')
     .addEventListener('click', () => updateSelectedIncidentStatus('OPEN'));
+  document
+    .getElementById('btn-generate-advice')
+    .addEventListener('click', () => requestIncidentAdvice(false));
+  document
+    .getElementById('btn-refresh-advice')
+    .addEventListener('click', () => requestIncidentAdvice(true));
 
   document.getElementById('btn-refresh-logs').addEventListener('click', loadStoredLogs);
   document.getElementById('btn-ingest-sample').addEventListener('click', ingestSampleIncidentBatch);
@@ -979,6 +1175,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   checkHealth();
   checkStorageHealth();
+  checkAdvisorStatus();
   loadTopology();
   loadIncidents();
   loadStoredLogs();
