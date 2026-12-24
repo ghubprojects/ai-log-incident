@@ -13,6 +13,7 @@
       --muted: #94a3b8;
       --accent: #38bdf8;
       --danger: #f87171;
+      --warn: #fbbf24;
       --ok: #34d399;
     }
     * { box-sizing: border-box; }
@@ -34,19 +35,36 @@
       gap: 16px;
       flex-wrap: wrap;
     }
+    .status-group {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
     .badge {
       background: #064e3b;
       color: var(--ok);
       border: 1px solid var(--ok);
       padding: 4px 12px;
       border-radius: 999px;
-      font-size: 13px;
+      font-size: 12.5px;
       font-weight: 600;
+    }
+    .badge.warn {
+      background: #451a03;
+      color: var(--warn);
+      border-color: var(--warn);
     }
     .badge.error {
       background: #450a0a;
       color: var(--danger);
       border-color: var(--danger);
+    }
+    .stack {
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+      margin-bottom: 20px;
     }
     .grid {
       display: grid;
@@ -61,16 +79,32 @@
     }
     h1 { font-size: 20px; margin: 0; }
     h2 { font-size: 16px; margin-top: 0; color: var(--accent); }
-    textarea, input {
+    textarea, input, select {
       width: 100%;
       background: #0b1120;
       color: var(--text);
       border: 1px solid var(--border);
       border-radius: 6px;
-      padding: 10px;
+      padding: 9px 10px;
       font-family: Consolas, monospace;
       font-size: 13px;
       margin-bottom: 10px;
+    }
+    .toolbar {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      align-items: center;
+      margin-bottom: 12px;
+    }
+    .toolbar select, .toolbar input {
+      width: auto;
+      min-width: 170px;
+      margin-bottom: 0;
+    }
+    .toolbar input {
+      flex: 1;
+      min-width: 180px;
     }
     button {
       background: var(--accent);
@@ -95,6 +129,10 @@
       background: #334155;
       color: var(--text);
     }
+    button.success {
+      background: var(--ok);
+      color: #064e3b;
+    }
     pre {
       background: #0b1120;
       border: 1px solid var(--border);
@@ -105,6 +143,63 @@
       color: #cbd5e1;
       margin-bottom: 0;
     }
+    .notice {
+      background: #0b1120;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 10px 12px;
+      font-size: 13px;
+      color: #cbd5e1;
+      margin-bottom: 12px;
+    }
+    .notice.error {
+      border-color: var(--danger);
+      color: #fecaca;
+    }
+    .notice.ok {
+      border-color: var(--ok);
+      color: #a7f3d0;
+    }
+    .table-wrap {
+      overflow-x: auto;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: #0b1120;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.5px;
+    }
+    th, td {
+      padding: 8px 10px;
+      border-bottom: 1px solid #1e293b;
+      text-align: left;
+      vertical-align: top;
+    }
+    th {
+      background: #162032;
+      color: var(--muted);
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    td.mono {
+      font-family: Consolas, monospace;
+      word-break: break-word;
+    }
+    .lvl {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      font-family: Consolas, monospace;
+    }
+    .lvl-INFO { background: #0c4a6e; color: #bae6fd; }
+    .lvl-DEBUG { background: #1e293b; color: #cbd5e1; }
+    .lvl-WARN { background: #451a03; color: #fde68a; }
+    .lvl-ERROR { background: #7f1d1d; color: #fecaca; }
+    .lvl-CRITICAL { background: #991b1b; color: #ffffff; }
     .hint { color: var(--muted); font-size: 13px; margin-top: 4px; }
   </style>
 </head>
@@ -114,8 +209,79 @@
       <h1>Hệ thống Ứng dụng AI Phân tích Nhật ký và Hỗ trợ Xử lý Sự cố</h1>
       <div class="hint">Tổ Kỹ thuật (C06) – Vận hành độc lập 100% trong mạng nội bộ (Không phụ thuộc CDN ngoài)</div>
     </div>
-    <span class="badge" id="status-badge">Đang kiểm tra kết nối...</span>
+    <div class="status-group">
+      <span class="badge" id="status-badge">API: Đang kiểm tra...</span>
+      <span class="badge warn" id="db-badge">PostgreSQL: Đang kiểm tra...</span>
+      <span class="badge warn" id="redis-badge">Redis: Đang kiểm tra...</span>
+    </div>
   </header>
+
+  <div class="stack">
+    <section class="card">
+      <h2>Luồng Nhật ký Tập trung (PostgreSQL + Drain3 + Redis)</h2>
+      <div class="toolbar">
+        <select id="filter-service" aria-label="Lọc theo dịch vụ">
+          <option value="">Tất cả dịch vụ</option>
+          <option value="api-gateway">api-gateway</option>
+          <option value="auth-service">auth-service</option>
+          <option value="query-service">query-service</option>
+          <option value="sync-worker">sync-worker</option>
+          <option value="redis-cache">redis-cache</option>
+          <option value="core-database">core-database</option>
+        </select>
+        <select id="filter-level" aria-label="Lọc theo mức độ">
+          <option value="">Tất cả mức độ</option>
+          <option value="INFO">INFO</option>
+          <option value="WARN">WARN</option>
+          <option value="ERROR">ERROR</option>
+          <option value="CRITICAL">CRITICAL</option>
+        </select>
+        <input id="filter-trace" placeholder="Lọc theo trace_id (vd: tr-880001)..." />
+        <button id="btn-refresh-logs" class="secondary" onclick="loadStoredLogs()">Tải lại Nhật ký</button>
+        <button id="btn-ingest-sample" class="success" onclick="ingestSampleIncidentBatch()">Bơm 1 lô sự cố mẫu</button>
+      </div>
+      <div id="stream-notice" class="notice">Sẵn sàng tra cứu luồng nhật ký tập trung đã che mờ PII.</div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Thời gian</th>
+              <th>Dịch vụ</th>
+              <th>Mức độ</th>
+              <th>Mã mẫu</th>
+              <th>Trace ID</th>
+              <th>Nội dung đã ẩn PII</th>
+            </tr>
+          </thead>
+          <tbody id="logs-tbody">
+            <tr><td colspan="6">Đang tải dữ liệu...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="toolbar" style="justify-content: space-between;">
+        <h2 style="margin: 0;">Thống kê Mẫu Nhật ký Chuẩn hóa (Templates)</h2>
+        <button id="btn-refresh-templates" class="secondary" onclick="loadStoredTemplates()">Tải lại Mẫu</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Mã mẫu</th>
+              <th>Dịch vụ</th>
+              <th>Tần suất</th>
+              <th>Mẫu chuẩn hóa (Drain3)</th>
+            </tr>
+          </thead>
+          <tbody id="templates-tbody">
+            <tr><td colspan="4">Đang tải danh mục mẫu...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
 
   <div class="grid">
     <section class="card">
@@ -138,26 +304,245 @@
       <textarea id="parse-log" rows="3">Record lookup id=001200012345 cache_hit=true latency_ms=24 trace_id=tr-850800</textarea>
       <div class="btn-row">
         <button id="btn-parse" onclick="testParse()">Chuẩn hóa & Bóc tách Mẫu</button>
-        <button id="btn-templates" class="secondary" onclick="loadTemplates()">Xem Danh mục Mẫu (Templates)</button>
+        <button id="btn-templates" class="secondary" onclick="loadTemplates()">Xem Danh mục Mẫu (RAM)</button>
       </div>
       <pre id="parse-out">Nhấn nút để chuẩn hóa cấu trúc và bóc tách mẫu nhật ký bằng Drain3...</pre>
     </section>
   </div>
 
   <script>
+    function setBadgeState(el, state, text) {
+      el.classList.remove('warn', 'error');
+      if (state === 'warn' || state === 'error') {
+        el.classList.add(state);
+      }
+      el.textContent = text;
+    }
+
+    function setNotice(message, kind) {
+      const el = document.getElementById('stream-notice');
+      el.classList.remove('error', 'ok');
+      if (kind === 'error' || kind === 'ok') {
+        el.classList.add(kind);
+      }
+      el.textContent = message;
+    }
+
+    function createCell(text, className) {
+      const td = document.createElement('td');
+      if (className) td.className = className;
+      td.textContent = text;
+      return td;
+    }
+
+    function renderEmptyRow(tbody, colSpan, text) {
+      tbody.replaceChildren();
+      const tr = document.createElement('tr');
+      const td = createCell(text);
+      td.colSpan = colSpan;
+      tr.appendChild(td);
+      tbody.appendChild(tr);
+    }
+
     async function checkHealth() {
       const badge = document.getElementById('status-badge');
       try {
         const res = await fetch('/api/v1/health');
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
-        badge.classList.remove('error');
-        badge.textContent = data.offline_mode
-          ? `Trực tuyến • 100% Offline (${data.registered_services.length} dịch vụ)`
-          : `Trực tuyến (${data.registered_services.length} dịch vụ)`;
+        setBadgeState(
+          badge,
+          'ok',
+          data.offline_mode
+            ? `API: 100% Offline (${data.registered_services.length} dịch vụ)`
+            : `API: Trực tuyến (${data.registered_services.length} dịch vụ)`
+        );
+        syncServiceOptions(data.registered_services || []);
       } catch (err) {
-        badge.classList.add('error');
-        badge.textContent = `Mất kết nối API (${err.message})`;
+        setBadgeState(badge, 'error', `API: Mất kết nối (${err.message})`);
+      }
+    }
+
+    function syncServiceOptions(services) {
+      const select = document.getElementById('filter-service');
+      if (!services.length) return;
+      const current = select.value;
+      select.replaceChildren();
+      const allOpt = document.createElement('option');
+      allOpt.value = '';
+      allOpt.textContent = 'Tất cả dịch vụ';
+      select.appendChild(allOpt);
+      for (const svc of services) {
+        const opt = document.createElement('option');
+        opt.value = svc;
+        opt.textContent = svc;
+        select.appendChild(opt);
+      }
+      select.value = current;
+    }
+
+    async function checkStorageHealth() {
+      const dbBadge = document.getElementById('db-badge');
+      const redisBadge = document.getElementById('redis-badge');
+      try {
+        const res = await fetch('/api/v1/system/storage-health');
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        setBadgeState(
+          dbBadge,
+          data.database_connected ? 'ok' : 'error',
+          data.database_connected ? 'PostgreSQL: Sẵn sàng' : 'PostgreSQL: Chưa kết nối'
+        );
+        setBadgeState(
+          redisBadge,
+          data.redis_connected ? 'ok' : 'warn',
+          data.redis_connected ? 'Redis: Sẵn sàng' : 'Redis: Chưa kết nối'
+        );
+      } catch (err) {
+        setBadgeState(dbBadge, 'error', 'PostgreSQL: Lỗi kiểm tra');
+        setBadgeState(redisBadge, 'error', 'Redis: Lỗi kiểm tra');
+      }
+    }
+
+    async function loadStoredLogs() {
+      const tbody = document.getElementById('logs-tbody');
+      const params = new URLSearchParams({ limit: '50' });
+      const service = document.getElementById('filter-service').value;
+      const level = document.getElementById('filter-level').value;
+      const traceId = document.getElementById('filter-trace').value.trim();
+      if (service) params.set('service', service);
+      if (level) params.set('level', level);
+      if (traceId) params.set('trace_id', traceId);
+
+      try {
+        const res = await fetch(`/api/v1/logs?${params.toString()}`);
+        const data = await res.json();
+        if (!res.ok) {
+          const detail = data.detail || `HTTP ${res.status}`;
+          setNotice(
+            `${detail} Chạy "docker compose up -d" và "alembic -c backend\\alembic.ini upgrade head" để bật lưu trữ.`,
+            'error'
+          );
+          renderEmptyRow(tbody, 6, 'Chưa thể truy vấn nhật ký từ PostgreSQL.');
+          return;
+        }
+        if (!data.items || data.items.length === 0) {
+          renderEmptyRow(tbody, 6, 'Chưa có bản ghi nhật ký phù hợp bộ lọc.');
+          return;
+        }
+        tbody.replaceChildren();
+        for (const item of data.items) {
+          const tr = document.createElement('tr');
+          tr.appendChild(createCell(item.timestamp, 'mono'));
+          tr.appendChild(createCell(item.service, 'mono'));
+
+          const lvlTd = document.createElement('td');
+          const lvlSpan = document.createElement('span');
+          lvlSpan.className = `lvl lvl-${item.level}`;
+          lvlSpan.textContent = item.level;
+          lvlTd.appendChild(lvlSpan);
+          tr.appendChild(lvlTd);
+
+          tr.appendChild(createCell(item.template_id, 'mono'));
+          tr.appendChild(createCell(item.trace_id || '-', 'mono'));
+          tr.appendChild(createCell(item.sanitized_message, 'mono'));
+          tbody.appendChild(tr);
+        }
+      } catch (err) {
+        setNotice(`Lỗi kết nối khi tải nhật ký: ${err.message}`, 'error');
+        renderEmptyRow(tbody, 6, 'Không thể kết nối tới API tra cứu nhật ký.');
+      }
+    }
+
+    async function loadStoredTemplates() {
+      const tbody = document.getElementById('templates-tbody');
+      try {
+        const res = await fetch('/api/v1/templates?limit=50');
+        const data = await res.json();
+        if (!res.ok) {
+          renderEmptyRow(tbody, 4, data.detail || 'Chưa thể tải danh mục mẫu từ PostgreSQL.');
+          return;
+        }
+        if (!Array.isArray(data) || data.length === 0) {
+          renderEmptyRow(tbody, 4, 'Chưa có mẫu nhật ký nào được lưu trong cơ sở dữ liệu.');
+          return;
+        }
+        tbody.replaceChildren();
+        for (const tpl of data) {
+          const tr = document.createElement('tr');
+          tr.appendChild(createCell(tpl.template_id, 'mono'));
+          tr.appendChild(createCell(tpl.service, 'mono'));
+          tr.appendChild(createCell(String(tpl.occurrence_count), 'mono'));
+          tr.appendChild(createCell(tpl.template_pattern, 'mono'));
+          tbody.appendChild(tr);
+        }
+      } catch (err) {
+        renderEmptyRow(tbody, 4, `Lỗi kết nối khi tải mẫu: ${err.message}`);
+      }
+    }
+
+    async function ingestSampleIncidentBatch() {
+      const btn = document.getElementById('btn-ingest-sample');
+      btn.disabled = true;
+      const traceId = `tr-${Math.floor(100000 + Math.random() * 900000)}`;
+      const nowIso = new Date().toISOString();
+      const payload = {
+        records: [
+          {
+            timestamp: nowIso,
+            service: 'core-database',
+            level: 'ERROR',
+            raw_message: 'FATAL: remaining connection slots are reserved (active_conn=100/100, wait_lock_ms=6420)'
+          },
+          {
+            timestamp: nowIso,
+            service: 'query-service',
+            level: 'ERROR',
+            trace_id: traceId,
+            raw_message: `PoolTimeoutException: failed acquiring DB connection after 5000ms for id=001200889911 trace_id=${traceId}`
+          },
+          {
+            timestamp: nowIso,
+            service: 'sync-worker',
+            level: 'ERROR',
+            trace_id: traceId,
+            raw_message: `Batch sync aborted: OperationalError connection pool exhausted api_key=sec_8899 trace_id=${traceId}`
+          },
+          {
+            timestamp: nowIso,
+            service: 'api-gateway',
+            level: 'ERROR',
+            trace_id: traceId,
+            raw_message: `HTTP 504 Gateway Timeout upstream=query-service duration_ms=5012 trace_id=${traceId}`
+          }
+        ]
+      };
+      try {
+        const res = await fetch('/api/v1/logs/ingest', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          setNotice(
+            `${data.detail || `Lỗi HTTP ${res.status}`} Hãy đảm bảo PostgreSQL và Alembic migration đã chạy.`,
+            'error'
+          );
+          return;
+        }
+        const redisNote = data.window_updated
+          ? 'Đã cập nhật bộ đệm cửa sổ trượt Redis.'
+          : 'Lưu ý: Redis chưa sẵn sàng nên bỏ qua cập nhật bộ đệm.';
+        setNotice(
+          `Đã thu thập ${data.ingested_count} bản ghi (${data.unique_templates} mẫu Drain3), che mờ ${data.masked_total} dữ liệu nhạy cảm. ${redisNote}`,
+          'ok'
+        );
+        await Promise.all([loadStoredLogs(), loadStoredTemplates(), checkStorageHealth()]);
+      } catch (err) {
+        setNotice(`Lỗi kết nối khi bơm lô nhật ký mẫu: ${err.message}`, 'error');
+      } finally {
+        btn.disabled = false;
       }
     }
 
@@ -229,6 +614,9 @@
     }
 
     checkHealth();
+    checkStorageHealth();
+    loadStoredLogs();
+    loadStoredTemplates();
   </script>
 </body>
 </html>
