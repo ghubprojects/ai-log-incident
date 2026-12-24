@@ -159,16 +159,23 @@ def test_multi_signal_localizer_breaks_tie_with_temporal_and_anomaly_signals() -
     assert result.runbook_id == "SOP-003"
 
 
-def test_runbook_catalog_loads_and_matches_all_four_sops() -> None:
+def test_runbook_catalog_loads_and_matches_all_five_sops() -> None:
     catalog = RunbookCatalog(PROJECT_ROOT / "knowledge_base" / "runbooks")
     all_sops = catalog.list_all()
-    assert [item.runbook_id for item in all_sops] == ["SOP-001", "SOP-002", "SOP-003", "SOP-004"]
+    assert [item.runbook_id for item in all_sops] == [
+        "SOP-001",
+        "SOP-002",
+        "SOP-003",
+        "SOP-004",
+        "SOP-005",
+    ]
 
     expected = [
         ("DB_POOL_EXHAUSTION", "core-database", "SOP-001"),
         ("AUTH_FAILURE", "auth-service", "SOP-002"),
         ("RESOURCE_SATURATION", "redis-cache", "SOP-003"),
         ("UPSTREAM_TIMEOUT", "query-service", "SOP-004"),
+        ("NETWORK_ERROR", "sync-worker", "SOP-005"),
     ]
     for category, svc, sop_id in expected:
         matched = catalog.match(error_category=category, root_cause_service=svc)
