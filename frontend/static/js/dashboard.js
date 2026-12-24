@@ -1,17 +1,33 @@
 'use strict';
 
+const THEME_STORAGE_KEY = 'ailog-theme';
+const SIDEBAR_STORAGE_KEY = 'ailog-sidebar';
+
+const WORKSPACE_TITLES = {
+  'tab-incidents': ['Giám sát Sự cố & Khoanh vùng RCA', '100% Offline · Thuần CPU'],
+  'tab-logs': ['Luồng Nhật ký Tập trung & Drain3', 'Che mờ PII · Lưu trữ PostgreSQL & Redis'],
+  'tab-diagnostics': ['Công cụ Kiểm thử Kỹ thuật', 'Sanitizer · Topology RCA · Drain3 RAM'],
+};
+
 function getSvgNs() {
   const svg = document.getElementById('topology-svg');
   return svg ? svg.namespaceURI : null;
 }
 
 const state = {
+  theme: 'dark',
+  sidebarCollapsed: false,
   topology: { nodes: [], edges: [] },
   incidents: [],
   selectedIncidentId: null,
   selectedDetail: null,
   activeTab: 'tab-incidents',
+  activeDetailTab: 'detail-tab-overview',
+  drawerOpen: false,
   advicePollTimer: null,
+  adviceEventSource: null,
+  adviceStreamTimer: null,
+  adviceStreamStartedAt: 0,
 };
 
 function el(tag, attrs = {}, text = null) {
@@ -45,19 +61,275 @@ function svgEl(tag, attrs = {}, text = null) {
   return node;
 }
 
-function setBadge(target, mode, text) {
+function createThemeIcon(isLight) {
+  const icon = svgEl('svg', {
+    viewBox: '0 0 24 24',
+    width: '15',
+    height: '15',
+    fill: 'none',
+    stroke: 'currentColor',
+    'stroke-width': '2',
+    'stroke-linecap': 'round',
+    'stroke-linejoin': 'round',
+    'aria-hidden': 'true',
+  });
+  if (isLight) {
+    icon.appendChild(svgEl('path', { d: 'M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z' }));
+  } else {
+    icon.appendChild(svgEl('circle', { cx: '12', cy: '12', r: '4' }));
+    icon.appendChild(svgEl('path', { d: 'M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41' }));
+  }
+  return icon;
+}
+
+function applyTheme(theme) {
+  const resolved = theme === 'light' ? 'light' : 'dark';
+  state.theme = resolved;
+  document.documentElement.setAttribute('data-theme', resolved);
+  try {
+    window.localStorage.setItem(THEME_STORAGE_KEY, resolved);
+  } catch (_err) {
+    // Bỏ qua nếu trình duyệt chặn localStorage ở chế độ riêng tư
+  }
+
+  const toggleBtn = document.getElementById('btn-theme-toggle');
+  if (toggleBtn) {
+    const isLight = resolved === 'light';
+    toggleBtn.replaceChildren(
+      createThemeIcon(isLight),
+      el('span', { className: 'theme-label' }, isLight ? 'Chế độ Tối' : 'Chế độ Sáng')
+    );
+  }
+}
+
+function initTheme() {
+  let saved = 'dark';
+  try {
+    saved = window.localStorage.getItem(THEME_STORAGE_KEY) || 'dark';
+  } catch (_err) {
+    saved = 'dark';
+  }
+  applyTheme(saved);
+}
+
+function toggleTheme() {
+  applyTheme(state.theme === 'light' ? 'dark' : 'light');
+}
+
+function applySidebarState(collapsed) {
+  state.sidebarCollapsed = Boolean(collapsed);
+  const layout = document.getElementById('arc-layout');
+  if (layout) {
+    layout.classList.toggle('sidebar-collapsed', state.sidebarCollapsed);
+  }
+  try {
+    window.localStorage.setItem(SIDEBAR_STORAGE_KEY, state.sidebarCollapsed ? '1' : '0');
+  } catch (_err) {
+    // Bỏ qua nếu localStorage bị chặn
+  }
+}
+
+function initSidebar() {
+  let saved = false;
+  try {
+    saved = window.localStorage.getItem(SIDEBAR_STORAGE_KEY) === '1';
+  } catch (_err) {
+    saved = false;
+  }
+  applySidebarState(saved);
+}
+
+function toggleSidebar() {
+  applySidebarState(!state.sidebarCollapsed);
+}
+
+function formatLatency(ms) {
+  if (ms === null || ms === undefined || Number.isNaN(Number(ms))) return '-';
+  const num = Number(ms);
+  if (num >= 1000) {
+    return `${(num / 1000).toFixed(1)}s`;
+  }
+  return `${Math.round(num)}ms`;
+}
+
+function stripLeadingStepNumber(text) {
+  let cleaned = String(text || '').trim();
+  cleaned = cleaned.replace(/^\*{1,2}\s*(?=\d+[.)])/, '');
+  cleaned = cleaned.replace(/^\d+[.)]\s*/, '');
+  const boldMatches = cleaned.match(/\*\*/g) || [];
+  if (boldMatches.length % 2 === 1) {
+    if (cleaned.endsWith('**')) {
+      cleaned = cleaned.slice(0, -2).trim();
+    } else if (cleaned.startsWith('**')) {
+      cleaned = cleaned.slice(2).trim();
+    }
+  }
+  return cleaned.trim();
+}
+
+function appendInlineMarkdown(parent, text) {
+  const pattern = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\[(?:SOP|GUIDE)-\d+#sec-\d+\])/g;
+  let lastIdx = 0;
+  let match;
+  while ((match = pattern.exec(text)) !== null) {
+    if (match.index > lastIdx) {
+      parent.appendChild(document.createTextNode(text.slice(lastIdx, match.index)));
+    }
+    const token = match[0];
+    if (token.startsWith('`') && token.endsWith('`')) {
+      parent.appendChild(el('code', { className: 'inline-code' }, token.slice(1, -1)));
+    } else if (token.startsWith('**') && token.endsWith('**')) {
+      const strongEl = el('strong');
+      appendInlineMarkdown(strongEl, token.slice(2, -2));
+      parent.appendChild(strongEl);
+    } else {
+      parent.appendChild(el('span', { className: 'inline-cite' }, token));
+    }
+    lastIdx = pattern.lastIndex;
+  }
+  if (lastIdx < text.length) {
+    parent.appendChild(document.createTextNode(text.slice(lastIdx)));
+  }
+}
+
+function renderFormattedMarkdown(container, rawText) {
+  container.replaceChildren();
+  const text = String(rawText || '').trim();
+  if (!text) {
+    container.textContent = '-';
+    return;
+  }
+
+  let currentList = null;
+  let inCodeBlock = false;
+  let codeLines = [];
+
+  function flushCodeBlock() {
+    if (!codeLines.length) return;
+    container.appendChild(el('pre', { className: 'step-code' }, codeLines.join('\n')));
+    codeLines = [];
+  }
+
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (line.startsWith('```')) {
+      currentList = null;
+      if (!inCodeBlock) {
+        inCodeBlock = true;
+        codeLines = [];
+      } else {
+        inCodeBlock = false;
+        flushCodeBlock();
+      }
+      continue;
+    }
+
+    if (inCodeBlock) {
+      codeLines.push(rawLine);
+      continue;
+    }
+
+    if (!line || line === '**') {
+      currentList = null;
+      continue;
+    }
+
+    const bulletMatch = line.match(/^[-*•]\s+(.+)$/);
+    if (bulletMatch) {
+      if (!currentList) {
+        currentList = el('ul', { className: 'md-list' });
+        container.appendChild(currentList);
+      }
+      const li = el('li');
+      appendInlineMarkdown(li, bulletMatch[1]);
+      currentList.appendChild(li);
+      continue;
+    }
+
+    currentList = null;
+    const p = el('p', { className: 'md-p' });
+    appendInlineMarkdown(p, line);
+    container.appendChild(p);
+  }
+
+  if (codeLines.length) {
+    flushCodeBlock();
+  }
+
+  if (!container.childNodes.length) {
+    container.textContent = '-';
+  }
+}
+
+function renderStepItem(li, stepText) {
+  li.replaceChildren();
+  const lines = String(stepText || '').split(/\r?\n/);
+  let inCodeBlock = false;
+  let codeLines = [];
+  let isFirstText = true;
+
+  function flushCode() {
+    if (!codeLines.length) return;
+    li.appendChild(el('pre', { className: 'step-code' }, codeLines.join('\n')));
+    codeLines = [];
+  }
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (trimmed.startsWith('```')) {
+      if (!inCodeBlock) {
+        inCodeBlock = true;
+        codeLines = [];
+      } else {
+        inCodeBlock = false;
+        flushCode();
+      }
+      continue;
+    }
+
+    if (inCodeBlock) {
+      codeLines.push(rawLine);
+      continue;
+    }
+
+    if (!trimmed || trimmed === '**') continue;
+
+    if (isFirstText) {
+      const headSpan = el('span');
+      appendInlineMarkdown(headSpan, stripLeadingStepNumber(trimmed));
+      li.appendChild(headSpan);
+      isFirstText = false;
+    } else {
+      const subLine = el('div', { className: 'step-subline' });
+      appendInlineMarkdown(subLine, trimmed);
+      li.appendChild(subLine);
+    }
+  }
+
+  if (codeLines.length) {
+    flushCode();
+  }
+}
+
+function setBadge(target, mode, nameText, stateText, tooltipText = '') {
+  if (!target) return;
   target.classList.remove('warn', 'error');
   if (mode === 'warn' || mode === 'error') {
     target.classList.add(mode);
   }
-  target.textContent = text;
+  target.title = tooltipText || `${nameText}: ${stateText}`;
+  target.replaceChildren(
+    el('span', { className: 'status-dot' }),
+    el('span', { className: 'health-name' }, nameText),
+    el('span', { className: 'health-state' }, stateText)
+  );
 }
 
 function setNotice(id, message, kind = '') {
   const box = document.getElementById(id);
   if (!box) return;
-  box.classList.remove('error', 'ok');
-  if (kind === 'error' || kind === 'ok') {
+  box.classList.remove('error', 'ok', 'warn');
+  if (kind === 'error' || kind === 'ok' || kind === 'warn') {
     box.classList.add(kind);
   }
   box.textContent = message;
@@ -79,6 +351,63 @@ function switchTab(tabId) {
   for (const panel of document.querySelectorAll('.tab-panel')) {
     panel.classList.toggle('hidden', panel.id !== tabId);
   }
+  const meta = WORKSPACE_TITLES[tabId];
+  if (meta) {
+    const titleEl = document.getElementById('workspace-title');
+    const subEl = document.getElementById('workspace-subtitle');
+    if (titleEl) titleEl.textContent = meta[0];
+    if (subEl) subEl.textContent = meta[1];
+  }
+}
+
+function switchDetailTab(subtabId) {
+  state.activeDetailTab = subtabId;
+  for (const btn of document.querySelectorAll('.subtab-btn')) {
+    btn.classList.toggle('active', btn.dataset.subtab === subtabId);
+  }
+  for (const panel of document.querySelectorAll('.subtab-panel')) {
+    panel.classList.toggle('hidden', panel.id !== subtabId);
+  }
+}
+
+function updateDrawerNavButtons() {
+  const prevBtn = document.getElementById('btn-prev-incident');
+  const nextBtn = document.getElementById('btn-next-incident');
+  if (!prevBtn || !nextBtn) return;
+  const idx = state.incidents.findIndex((item) => item.incident_id === state.selectedIncidentId);
+  prevBtn.disabled = idx <= 0;
+  nextBtn.disabled = idx < 0 || idx >= state.incidents.length - 1;
+}
+
+function openIncidentDrawer() {
+  const drawer = document.getElementById('incident-drawer');
+  const backdrop = document.getElementById('drawer-backdrop');
+  if (!drawer || !backdrop) return;
+  state.drawerOpen = true;
+  backdrop.classList.remove('hidden');
+  drawer.classList.add('open');
+  drawer.setAttribute('aria-hidden', 'false');
+  updateDrawerNavButtons();
+}
+
+function closeIncidentDrawer() {
+  const drawer = document.getElementById('incident-drawer');
+  const backdrop = document.getElementById('drawer-backdrop');
+  if (!drawer || !backdrop) return;
+  stopAdviceStream();
+  state.drawerOpen = false;
+  drawer.classList.remove('open');
+  drawer.setAttribute('aria-hidden', 'true');
+  backdrop.classList.add('hidden');
+}
+
+function navigateIncident(delta) {
+  if (!state.incidents.length) return;
+  const idx = state.incidents.findIndex((item) => item.incident_id === state.selectedIncidentId);
+  const nextIdx = idx + delta;
+  if (nextIdx >= 0 && nextIdx < state.incidents.length) {
+    selectIncident(state.incidents[nextIdx].incident_id, { openDrawer: true });
+  }
 }
 
 async function checkHealth() {
@@ -93,13 +422,15 @@ async function checkHealth() {
     setBadge(
       badge,
       'ok',
+      'API',
+      data.offline_mode ? `Offline (${count})` : `Online (${count})`,
       data.offline_mode
-        ? `API: 100% Offline (${count} dịch vụ)`
-        : `API: Trực tuyến (${count} dịch vụ)`
+        ? `Máy chủ API đang vận hành 100% Offline (${count} dịch vụ)`
+        : `Máy chủ API đang hoạt động (${count} dịch vụ)`
     );
     syncServiceOptions(data.registered_services || []);
   } catch (err) {
-    setBadge(badge, 'error', `API: Mất kết nối (${err.message})`);
+    setBadge(badge, 'error', 'API', 'Lỗi', `API mất kết nối: ${err.message}`);
   }
 }
 
@@ -124,16 +455,20 @@ async function checkStorageHealth() {
     setBadge(
       dbBadge,
       data.database_connected ? 'ok' : 'error',
+      'PostgreSQL',
+      data.database_connected ? 'Sẵn sàng' : 'Mất kết nối',
       data.database_connected ? 'PostgreSQL: Sẵn sàng' : 'PostgreSQL: Chưa kết nối'
     );
     setBadge(
       redisBadge,
       data.redis_connected ? 'ok' : 'warn',
+      'Redis',
+      data.redis_connected ? 'Sẵn sàng' : 'Chưa kết nối',
       data.redis_connected ? 'Redis: Sẵn sàng' : 'Redis: Chưa kết nối'
     );
-  } catch (err) {
-    setBadge(dbBadge, 'error', 'PostgreSQL: Lỗi kiểm tra');
-    setBadge(redisBadge, 'error', 'Redis: Lỗi kiểm tra');
+  } catch (_err) {
+    setBadge(dbBadge, 'error', 'PostgreSQL', 'Lỗi', 'PostgreSQL: Lỗi kiểm tra');
+    setBadge(redisBadge, 'error', 'Redis', 'Lỗi', 'Redis: Lỗi kiểm tra');
   }
 }
 
@@ -148,17 +483,21 @@ async function checkAdvisorStatus() {
       setBadge(
         badge,
         'ok',
-        `AI Advisor: Local GGUF (${data.knowledge_documents} tài liệu)`
+        'AI',
+        `GGUF (${data.knowledge_documents})`,
+        `AI Advisor: Local GGUF (${data.knowledge_documents} tài liệu, ${data.knowledge_chunks} phân đoạn)`
       );
     } else {
       setBadge(
         badge,
         'warn',
-        `AI Advisor: RAG Fallback (${data.knowledge_documents} tài liệu)`
+        'AI',
+        `RAG (${data.knowledge_documents})`,
+        `AI Advisor: Structured RAG Fallback (${data.knowledge_documents} tài liệu, lý do: ${data.reason})`
       );
     }
-  } catch (err) {
-    setBadge(badge, 'error', 'AI Advisor: Lỗi kiểm tra');
+  } catch (_err) {
+    setBadge(badge, 'error', 'AI', 'Lỗi', 'AI Advisor: Lỗi kiểm tra trạng thái');
   }
 }
 
@@ -173,7 +512,7 @@ async function loadTopology() {
   }
 }
 
-function computeNodePositions(nodes) {
+function computeNodePositions(nodes, edges) {
   const tierGroups = {
     edge: [],
     middle: [],
@@ -190,26 +529,58 @@ function computeNodePositions(nodes) {
   }
 
   const positions = {};
-  const width = 680;
-  const rows = [
-    { items: tierGroups.edge, y: 58 },
-    { items: tierGroups.middle, y: 170 },
-    { items: tierGroups.infra, y: 282 },
-  ];
+  const leftMargin = 78;
+  const usableWidth = 664;
 
-  for (const row of rows) {
-    const count = row.items.length;
-    if (count === 0) continue;
-    const step = width / (count + 1);
-    row.items.forEach((node, idx) => {
+  function placeRow(items, y) {
+    const count = items.length;
+    if (!count) return;
+    items.forEach((node, idx) => {
       positions[node.name] = {
-        x: Math.round(step * (idx + 1)),
-        y: row.y,
+        x: Math.round(leftMargin + (usableWidth * (idx + 0.5)) / count),
+        y,
         node,
       };
     });
   }
+
+  placeRow(tierGroups.edge, 62);
+  placeRow(tierGroups.middle, 178);
+
+  // Sắp xếp các nút tầng INFRA theo vị trí trung bình (barycenter) của các dịch vụ gọi tới nó để tránh cắt cạnh
+  const incomingCallers = {};
+  for (const edge of edges || []) {
+    if (!incomingCallers[edge.callee]) {
+      incomingCallers[edge.callee] = [];
+    }
+    incomingCallers[edge.callee].push(edge.caller);
+  }
+
+  tierGroups.infra.sort((a, b) => {
+    function barycenter(name) {
+      const callers = (incomingCallers[name] || []).filter((c) => positions[c]);
+      if (!callers.length) return 0;
+      const sum = callers.reduce((acc, c) => acc + positions[c].x, 0);
+      return sum / callers.length;
+    }
+    const diff = barycenter(a.name) - barycenter(b.name);
+    return diff !== 0 ? diff : a.name.localeCompare(b.name);
+  });
+
+  placeRow(tierGroups.infra, 294);
   return positions;
+}
+
+function cubicBezierPoint(t, p0, p1, p2, p3) {
+  const u = 1 - t;
+  const tt = t * t;
+  const uu = u * u;
+  const uuu = uu * u;
+  const ttt = tt * t;
+  return {
+    x: uuu * p0.x + 3 * uu * t * p1.x + 3 * u * tt * p2.x + ttt * p3.x,
+    y: uuu * p0.y + 3 * uu * t * p1.y + 3 * u * tt * p2.y + ttt * p3.y,
+  };
 }
 
 function renderTopologySvg(topology, incident) {
@@ -227,7 +598,7 @@ function renderTopologySvg(topology, incident) {
     markerHeight: '6',
     orient: 'auto-start-reverse',
   });
-  markerNormal.appendChild(svgEl('path', { d: 'M 0 1 L 10 5 L 0 9 z', fill: '#475569' }));
+  markerNormal.appendChild(svgEl('path', { d: 'M 0 1.5 L 10 5 L 0 8.5 z', className: 'topo-marker-normal' }));
 
   const markerAlert = svgEl('marker', {
     id: 'arrow-alert',
@@ -238,86 +609,116 @@ function renderTopologySvg(topology, incident) {
     markerHeight: '7',
     orient: 'auto-start-reverse',
   });
-  markerAlert.appendChild(svgEl('path', { d: 'M 0 1 L 10 5 L 0 9 z', fill: '#fb923c' }));
+  markerAlert.appendChild(svgEl('path', { d: 'M 0 1.5 L 10 5 L 0 8.5 z', className: 'topo-marker-alert' }));
 
   defs.appendChild(markerNormal);
   defs.appendChild(markerAlert);
   svg.appendChild(defs);
 
+  const bands = [
+    { label: 'EDGE', y: 8, h: 108, textY: 66, cls: 'topo-band-even' },
+    { label: 'APP', y: 122, h: 110, textY: 180, cls: 'topo-band-odd' },
+    { label: 'INFRA', y: 238, h: 114, textY: 296, cls: 'topo-band-even' },
+  ];
+  for (const band of bands) {
+    svg.appendChild(svgEl('rect', { x: 8, y: band.y, width: 744, height: band.h, rx: 4, className: band.cls }));
+    svg.appendChild(svgEl('text', { x: 20, y: band.textY, className: 'topo-tier-label' }, band.label));
+  }
+  svg.appendChild(svgEl('line', { x1: 16, y1: 119, x2: 744, y2: 119, className: 'topo-tier-line' }));
+  svg.appendChild(svgEl('line', { x1: 16, y1: 235, x2: 744, y2: 235, className: 'topo-tier-line' }));
+
   const nodes = topology.nodes || [];
   const edges = topology.edges || [];
   if (!nodes.length) {
     svg.appendChild(
-      svgEl('text', { x: 340, y: 170, 'text-anchor': 'middle', fill: '#94a3b8' }, 'Chưa có dữ liệu sơ đồ')
+      svgEl('text', { x: 380, y: 180, 'text-anchor': 'middle', className: 'topo-tier-label' }, 'Chưa có dữ liệu sơ đồ')
     );
     return;
   }
 
-  const pos = computeNodePositions(nodes);
+  const pos = computeNodePositions(nodes, edges);
   const rootSvc = incident ? incident.root_cause_service : null;
   const impactedSet = new Set(incident ? incident.impacted_services || [] : []);
   const blastSet = new Set(incident ? incident.blast_radius || [] : []);
   const activeSet = new Set(impactedSet);
   if (rootSvc) activeSet.add(rootSvc);
 
-  const boxW = 148;
-  const boxH = 52;
+  const boxW = 156;
+  const boxH = 54;
 
-  for (const edge of edges) {
+  edges.forEach((edge, idx) => {
     const from = pos[edge.caller];
     const to = pos[edge.callee];
-    if (!from || !to) continue;
+    if (!from || !to) return;
 
     const x1 = from.x;
     const y1 = from.y + boxH / 2;
     const x2 = to.x;
     const y2 = to.y - boxH / 2;
+    const cy = Math.round((y1 + y2) / 2);
+    const d = `M ${x1} ${y1} C ${x1} ${cy}, ${x2} ${cy}, ${x2} ${y2}`;
     const isHot = activeSet.has(edge.caller) && activeSet.has(edge.callee);
 
     svg.appendChild(
-      svgEl('line', {
-        x1,
-        y1,
-        x2,
-        y2,
+      svgEl('path', {
+        d,
         className: isHot ? 'topo-edge-active' : 'topo-edge',
         'marker-end': isHot ? 'url(#arrow-alert)' : 'url(#arrow-normal)',
       })
     );
 
-    const midX = Math.round((x1 + x2) / 2) + 6;
-    const midY = Math.round((y1 + y2) / 2);
-    svg.appendChild(
-      svgEl('text', { x: midX, y: midY, className: 'topo-edge-label' }, edge.dependency_type)
+    const t = idx % 2 === 0 ? 0.45 : 0.55;
+    const pt = cubicBezierPoint(
+      t,
+      { x: x1, y: y1 },
+      { x: x1, y: cy },
+      { x: x2, y: cy },
+      { x: x2, y: y2 }
     );
-  }
+    svg.appendChild(
+      svgEl(
+        'text',
+        {
+          x: Math.round(pt.x),
+          y: Math.round(pt.y + 3.5),
+          'text-anchor': 'middle',
+          className: isHot ? 'topo-edge-label topo-edge-label-active' : 'topo-edge-label',
+        },
+        edge.dependency_type
+      )
+    );
+  });
 
   for (const node of nodes) {
     const p = pos[node.name];
     if (!p) continue;
 
     let cls = 'topo-node topo-node-healthy';
-    let roleLabel = `${node.tier} • BÌNH THƯỜNG`;
+    let roleLabel = 'Ổn định';
     if (rootSvc && node.name === rootSvc) {
       cls = 'topo-node topo-node-root';
-      roleLabel = 'LỖI GỐC (ROOT CAUSE)';
+      roleLabel = 'Lỗi gốc';
     } else if (impactedSet.has(node.name)) {
       cls = 'topo-node topo-node-impacted';
-      roleLabel = 'BỊ ẢNH HƯỞNG';
+      roleLabel = 'Ảnh hưởng trực tiếp';
     } else if (blastSet.has(node.name)) {
       cls = 'topo-node topo-node-blast';
-      roleLabel = 'NGUY CƠ LAN TRUYỀN';
+      roleLabel = 'Nguy cơ lan truyền';
     }
 
+    const left = p.x - boxW / 2;
+    const top = p.y - boxH / 2;
     const g = svgEl('g', { className: cls });
-    g.appendChild(svgEl('title', {}, `${node.name}: ${node.description || node.tier}`));
+    g.appendChild(svgEl('title', {}, `${node.name} (${node.tier}): ${node.description || roleLabel}`));
+
     g.appendChild(
       svgEl('rect', {
-        x: p.x - boxW / 2,
-        y: p.y - boxH / 2,
+        x: left,
+        y: top,
         width: boxW,
         height: boxH,
-        rx: 10,
+        rx: 6,
+        className: 'topo-node-box',
       })
     );
     g.appendChild(
@@ -406,7 +807,7 @@ async function loadIncidents() {
       tr.appendChild(el('td', { className: 'mono' }, inc.error_category || '-'));
 
       tr.addEventListener('click', () => {
-        selectIncident(inc.incident_id);
+        selectIncident(inc.incident_id, { openDrawer: true });
       });
       tbody.appendChild(tr);
     }
@@ -416,28 +817,47 @@ async function loadIncidents() {
       state.incidents.some((item) => item.incident_id === state.selectedIncidentId)
         ? state.selectedIncidentId
         : state.incidents[0].incident_id;
-    await selectIncident(targetId);
+    await selectIncident(targetId, { openDrawer: state.drawerOpen });
   } catch (err) {
     setNotice('incident-notice', `Lỗi kết nối khi tải danh sách sự cố: ${err.message}`, 'error');
     renderEmptyRow(tbody, 5, 'Không thể kết nối tới API sự cố.');
   }
 }
 
+function updateStatusActionButtons(status) {
+  const map = {
+    INVESTIGATING: 'btn-status-investigating',
+    RESOLVED: 'btn-status-resolved',
+    OPEN: 'btn-status-reopen',
+  };
+  for (const [key, btnId] of Object.entries(map)) {
+    const btn = document.getElementById(btnId);
+    if (btn) {
+      btn.classList.toggle('is-active', status === key);
+    }
+  }
+}
+
 function renderEmptyDetail() {
   const card = document.getElementById('incident-detail-card');
   if (!card) return;
-  document.getElementById('detail-title').textContent = 'Chi tiết Ca Sự cố (Chưa chọn)';
+  document.getElementById('detail-title').textContent = 'Chi tiết Ca Sự cố';
   document.getElementById('detail-grid').replaceChildren();
+  updateStatusActionButtons('');
   document.getElementById('anomaly-bars').replaceChildren(
-    el('div', { className: 'hint' }, 'Chọn một ca sự cố hoặc bấm "Bơm Lô Sự cố & Phân tích ngay" để xem chi tiết.')
+    el('div', { className: 'hint' }, 'Chọn một ca sự cố hoặc mở mục Kịch bản giả lập để xem chi tiết.')
   );
   document.getElementById('sop-title').textContent = 'Quy trình Xử lý Chuẩn (SOP)';
-  document.getElementById('sop-steps').replaceChildren();
+  document.getElementById('sop-steps').replaceChildren(
+    el('li', { className: 'hint' }, 'Chưa có quy trình SOP được liên kết.')
+  );
   document.getElementById('sop-content').textContent = 'Chưa có quy trình SOP được liên kết.';
   clearAdvicePolling();
+  stopAdviceStream();
   renderEmptyAdvice(
-    'Chọn một ca sự cố và bấm "Đề xuất hướng xử lý AI" để sinh phân tích kèm trích dẫn SOP nội bộ.'
+    'Chọn sự cố và bấm "Đề xuất AI" để tra cứu SOP và sinh hướng xử lý theo luồng trực tiếp.'
   );
+  updateDrawerNavButtons();
 }
 
 function clearAdvicePolling() {
@@ -447,17 +867,39 @@ function clearAdvicePolling() {
   }
 }
 
+function stopAdviceStream() {
+  if (state.adviceEventSource !== null) {
+    state.adviceEventSource.close();
+    state.adviceEventSource = null;
+  }
+  if (state.adviceStreamTimer !== null) {
+    window.clearInterval(state.adviceStreamTimer);
+    state.adviceStreamTimer = null;
+  }
+  const btnGen = document.getElementById('btn-generate-advice');
+  const btnRef = document.getElementById('btn-refresh-advice');
+  const btnStop = document.getElementById('btn-stop-advice');
+  if (btnGen) btnGen.disabled = false;
+  if (btnRef) btnRef.disabled = false;
+  if (btnStop) btnStop.classList.add('hidden');
+}
+
 function renderEmptyAdvice(message) {
   const pill = document.getElementById('advisor-mode-pill');
   const meta = document.getElementById('advisor-meta');
   const body = document.getElementById('advisor-body');
+  const streamBox = document.getElementById('advisor-stream-box');
   if (!pill || !meta || !body) return;
   pill.className = 'pill mode-pending';
   pill.textContent = 'Chưa phân tích';
   meta.textContent = message;
   body.classList.add('hidden');
-  document.getElementById('advisor-summary').textContent = '';
-  document.getElementById('advisor-explanation').textContent = '';
+  if (streamBox) {
+    streamBox.classList.add('hidden');
+    document.getElementById('advisor-stream-text').replaceChildren();
+  }
+  document.getElementById('advisor-summary').replaceChildren();
+  document.getElementById('advisor-explanation').replaceChildren();
   document.getElementById('advisor-steps').replaceChildren();
   document.getElementById('advisor-citations').replaceChildren();
 }
@@ -465,7 +907,7 @@ function renderEmptyAdvice(message) {
 function renderAdvice(advice) {
   if (!advice) {
     renderEmptyAdvice(
-      'Chưa có kết quả tư vấn AI cho ca sự cố này. Bấm "Đề xuất hướng xử lý AI" để khởi chạy bất đồng bộ.'
+      'Chưa có kết quả tư vấn AI cho ca sự cố này. Bấm "Đề xuất AI" để khởi chạy bất đồng bộ.'
     );
     return;
   }
@@ -495,18 +937,23 @@ function renderAdvice(advice) {
   pill.className = `pill ${isGguf ? 'mode-gguf' : 'mode-fallback'}`;
   pill.textContent = isGguf ? `LOCAL GGUF (${advice.model_name})` : `RAG FALLBACK (${advice.model_name})`;
 
-  const latencyLabel = advice.latency_ms !== null && advice.latency_ms !== undefined ? `${advice.latency_ms}ms` : '-';
+  const latencyLabel = formatLatency(advice.latency_ms);
   const cacheLabel = advice.cached ? 'từ bộ đệm DB' : 'mới phân tích';
-  const fallbackInfo = advice.fallback_reason ? ` | lý do fallback: ${advice.fallback_reason}` : '';
-  meta.textContent = `Trạng thái: COMPLETED (${cacheLabel}) | Thời gian: ${latencyLabel}${fallbackInfo}`;
+  const fallbackInfo = advice.fallback_reason ? ` · lý do fallback: ${advice.fallback_reason}` : '';
+  meta.textContent = `Hoàn tất (${cacheLabel}) · Thời gian: ${latencyLabel}${fallbackInfo}`;
 
-  document.getElementById('advisor-summary').textContent = advice.summary || '-';
-  document.getElementById('advisor-explanation').textContent = advice.root_cause_explanation || '-';
+  renderFormattedMarkdown(document.getElementById('advisor-summary'), advice.summary || '-');
+  renderFormattedMarkdown(
+    document.getElementById('advisor-explanation'),
+    advice.root_cause_explanation || '-'
+  );
 
   const stepsEl = document.getElementById('advisor-steps');
   stepsEl.replaceChildren();
   for (const step of advice.recommended_steps || []) {
-    stepsEl.appendChild(el('li', {}, step));
+    const li = el('li');
+    renderStepItem(li, step);
+    stepsEl.appendChild(li);
   }
 
   const citEl = document.getElementById('advisor-citations');
@@ -520,7 +967,7 @@ function renderAdvice(advice) {
         el(
           'span',
           { className: 'citation-chip', title: cit.title },
-          `[${cit.chunk_id}] ${cit.section_heading} (score=${cit.score})`
+          `[${cit.chunk_id}] ${cit.section_heading} (${cit.score})`
         )
       );
     }
@@ -533,7 +980,7 @@ function pollAdviceResult(incidentId, attempt = 0) {
   clearAdvicePolling();
   if (attempt >= 15 || state.selectedIncidentId !== incidentId) {
     if (attempt >= 15) {
-      setNotice('incident-notice', 'Tác vụ AI vẫn đang chạy nền, vui lòng bấm "Tải lại Sự cố" sau ít giây.', 'warn');
+      setNotice('incident-notice', 'Tác vụ AI vẫn đang chạy nền, vui lòng bấm "Tải lại" sau ít giây.', 'warn');
     }
     return;
   }
@@ -556,54 +1003,126 @@ function pollAdviceResult(incidentId, attempt = 0) {
   }, 1000);
 }
 
-async function requestIncidentAdvice(forceRefresh = false) {
+function requestIncidentAdvice(forceRefresh = false) {
   if (!state.selectedIncidentId) {
     setNotice('incident-notice', 'Vui lòng chọn một ca sự cố trước khi chạy Trợ lý AI.', 'error');
     return;
   }
-  const btnGen = document.getElementById('btn-generate-advice');
-  const btnRef = document.getElementById('btn-refresh-advice');
-  btnGen.disabled = true;
-  btnRef.disabled = true;
+
   const targetId = state.selectedIncidentId;
   clearAdvicePolling();
+  stopAdviceStream();
 
-  try {
-    const res = await fetch(
-      `/api/v1/incidents/${encodeURIComponent(targetId)}/advise`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ force_refresh: Boolean(forceRefresh) }),
-      }
-    );
-    const data = await res.json();
-    if (!res.ok) {
-      setNotice('incident-notice', data.detail || `Lỗi HTTP ${res.status}`, 'error');
+  const btnGen = document.getElementById('btn-generate-advice');
+  const btnRef = document.getElementById('btn-refresh-advice');
+  const btnStop = document.getElementById('btn-stop-advice');
+  const pill = document.getElementById('advisor-mode-pill');
+  const meta = document.getElementById('advisor-meta');
+  const body = document.getElementById('advisor-body');
+  const streamBox = document.getElementById('advisor-stream-box');
+  const streamText = document.getElementById('advisor-stream-text');
+
+  btnGen.disabled = true;
+  btnRef.disabled = true;
+  if (btnStop) btnStop.classList.remove('hidden');
+
+  pill.className = 'pill mode-streaming';
+  pill.textContent = 'ĐANG KẾT NỐI...';
+  state.adviceStreamStartedAt = Date.now();
+  meta.textContent = 'Đang truy hồi kho SOP nội bộ và khởi tạo luồng AI...';
+  body.classList.add('hidden');
+  streamText.replaceChildren();
+  streamBox.classList.remove('hidden');
+
+  const url =
+    `/api/v1/incidents/${encodeURIComponent(targetId)}/advise/stream` +
+    `?force_refresh=${forceRefresh ? 'true' : 'false'}`;
+  const source = new EventSource(url);
+  state.adviceEventSource = source;
+  let activeModelLabel = 'local_gguf';
+
+  state.adviceStreamTimer = window.setInterval(() => {
+    const elapsedSec = ((Date.now() - state.adviceStreamStartedAt) / 1000).toFixed(0);
+    meta.textContent = `Đang sinh phân tích trực tiếp (${activeModelLabel}) · ${elapsedSec}s...`;
+  }, 1000);
+
+  source.addEventListener('start', (event) => {
+    if (state.selectedIncidentId !== targetId) {
+      stopAdviceStream();
       return;
     }
-    renderAdvice(data);
-    if (data.status === 'PENDING') {
-      pollAdviceResult(targetId, 0);
+    try {
+      const info = JSON.parse(event.data);
+      activeModelLabel = info.model_name || info.advisor_mode || 'AI';
+      pill.className = 'pill mode-streaming';
+      pill.textContent =
+        info.advisor_mode === 'local_gguf'
+          ? `STREAMING (${activeModelLabel})`
+          : `RAG (${activeModelLabel})`;
+      meta.textContent = `Đang sinh phân tích trực tiếp (${activeModelLabel})...`;
+    } catch (_err) {
+      // Bỏ qua lỗi parse metadata phụ
     }
-  } catch (err) {
-    setNotice('incident-notice', `Lỗi khi gọi API tư vấn AI: ${err.message}`, 'error');
-  } finally {
-    btnGen.disabled = false;
-    btnRef.disabled = false;
-  }
+  });
+
+  source.addEventListener('chunk', (event) => {
+    if (state.selectedIncidentId !== targetId) {
+      stopAdviceStream();
+      return;
+    }
+    try {
+      const payload = JSON.parse(event.data);
+      renderFormattedMarkdown(streamText, payload.text || '');
+    } catch (_err) {
+      // Bỏ qua chunk lỗi định dạng
+    }
+  });
+
+  source.addEventListener('done', (event) => {
+    stopAdviceStream();
+    streamBox.classList.add('hidden');
+    if (state.selectedIncidentId !== targetId) return;
+    try {
+      const finalAdvice = JSON.parse(event.data);
+      renderAdvice(finalAdvice);
+    } catch (err) {
+      meta.textContent = `Không đọc được kết quả tư vấn AI: ${err.message}`;
+    }
+  });
+
+  source.addEventListener('error', (event) => {
+    stopAdviceStream();
+    streamBox.classList.add('hidden');
+    if (state.selectedIncidentId !== targetId) return;
+    pill.className = 'pill mode-failed';
+    pill.textContent = 'GIÁN ĐOẠN';
+    let detail = 'Mất kết nối luồng tư vấn AI. Vui lòng thử lại.';
+    if (event && typeof event.data === 'string' && event.data) {
+      try {
+        const parsed = JSON.parse(event.data);
+        if (parsed.detail) detail = parsed.detail;
+      } catch (_err) {
+        // Dùng thông báo mặc định
+      }
+    }
+    meta.textContent = detail;
+  });
 }
 
-async function selectIncident(incidentId) {
+async function selectIncident(incidentId, { openDrawer = false } = {}) {
+  stopAdviceStream();
   state.selectedIncidentId = incidentId;
   for (const row of document.querySelectorAll('#incidents-tbody tr')) {
     const firstCell = row.firstChild ? row.firstChild.textContent : '';
     row.classList.toggle('selected', firstCell === incidentId);
   }
+  updateDrawerNavButtons();
 
   try {
     const res = await fetch(`/api/v1/incidents/${encodeURIComponent(incidentId)}`);
+    if (state.selectedIncidentId !== incidentId) return;
     const detail = await res.json();
+    if (state.selectedIncidentId !== incidentId) return;
     if (!res.ok) {
       setNotice('incident-notice', detail.detail || `Lỗi HTTP ${res.status}`, 'error');
       return;
@@ -611,7 +1130,11 @@ async function selectIncident(incidentId) {
     state.selectedDetail = detail;
     renderTopologySvg(state.topology, detail);
     renderIncidentDetail(detail);
+    if (openDrawer) {
+      openIncidentDrawer();
+    }
   } catch (err) {
+    if (state.selectedIncidentId !== incidentId) return;
     setNotice('incident-notice', `Không thể tải chi tiết sự cố ${incidentId}: ${err.message}`, 'error');
   }
 }
@@ -619,23 +1142,24 @@ async function selectIncident(incidentId) {
 function renderIncidentDetail(detail) {
   document.getElementById('detail-title').textContent =
     `${detail.incident_id} — ${detail.title} (${detail.status})`;
+  updateStatusActionButtons(detail.status);
 
   const grid = document.getElementById('detail-grid');
   grid.replaceChildren();
 
   const pairs = [
-    ['Dịch vụ gây lỗi gốc', detail.root_cause_service || '-'],
-    ['Nhóm lỗi & Mức độ', `${detail.error_category || '-'} (${detail.severity})`],
-    ['Quy trình khuyến nghị', detail.runbook_id || 'Chưa ánh xạ'],
-    ['Dịch vụ bị ảnh hưởng', (detail.impacted_services || []).join(', ') || 'Không có'],
-    ['Phạm vi tiềm tàng (Blast Radius)', (detail.blast_radius || []).join(', ') || 'Không có'],
-    ['Nguyên nhân nghi ngờ', detail.suspected_cause || '-'],
+    ['Dịch vụ gây lỗi gốc', detail.root_cause_service || '-', true],
+    ['Nhóm lỗi & Mức độ', `${detail.error_category || '-'} (${detail.severity})`, true],
+    ['Quy trình khuyến nghị', detail.runbook_id || 'Chưa ánh xạ', true],
+    ['Dịch vụ bị ảnh hưởng', (detail.impacted_services || []).join(', ') || 'Không có', true],
+    ['Phạm vi tiềm tàng (Blast Radius)', (detail.blast_radius || []).join(', ') || 'Không có', true],
+    ['Nguyên nhân nghi ngờ', detail.suspected_cause || '-', false],
   ];
 
-  for (const [label, value] of pairs) {
+  for (const [label, value, isMono] of pairs) {
     const box = el('div', { className: 'detail-box' });
     box.appendChild(el('div', { className: 'label' }, label));
-    box.appendChild(el('div', { className: 'val' }, value));
+    box.appendChild(el('div', { className: isMono ? 'val mono' : 'val' }, value));
     grid.appendChild(box);
   }
 
@@ -650,18 +1174,24 @@ function renderIncidentDetail(detail) {
       const pct = Math.round(Math.min(1, Math.max(0, ev.anomaly_score)) * 100);
       const head = el('div', { className: 'score-head' });
       head.appendChild(el('span', {}, `${ev.service} (${ev.detector_mode})`));
-      head.appendChild(el('span', {}, `Điểm bất thường: ${pct}% (${ev.anomaly_score})`));
+      head.appendChild(el('span', {}, `${pct}% (${ev.anomaly_score})`));
       item.appendChild(head);
 
       const track = el('div', { className: 'score-bar-track' });
-      const fill = el('div', { className: 'score-bar-fill' });
+      const barTier =
+        ev.anomaly_score >= 0.85
+          ? 'bar-critical'
+          : ev.anomaly_score >= 0.7
+            ? 'bar-high'
+            : 'bar-medium';
+      const fill = el('div', { className: `score-bar-fill ${barTier}` });
       fill.style.width = `${pct}%`;
       track.appendChild(fill);
       item.appendChild(track);
 
       const feats = ev.features || {};
       const metaText =
-        `error_rate=${feats.error_rate ?? 0} | p95_latency=${feats.p95_latency_ms ?? 0}ms | ` +
+        `error_rate=${feats.error_rate ?? 0} · p95_latency=${feats.p95_latency_ms ?? 0}ms · ` +
         `tín hiệu=${(ev.reasons || []).join(', ') || '-'}`;
       item.appendChild(el('div', { className: 'score-meta' }, metaText));
       bars.appendChild(item);
@@ -675,16 +1205,30 @@ function renderIncidentDetail(detail) {
 
   if (detail.runbook) {
     sopTitle.textContent = `${detail.runbook.runbook_id}: ${detail.runbook.title}`;
-    for (const step of detail.runbook.summary_steps || []) {
-      sopSteps.appendChild(el('li', {}, step));
+    const steps = detail.runbook.summary_steps || [];
+    if (steps.length) {
+      for (const step of steps) {
+        const li = el('li');
+        renderStepItem(li, step);
+        sopSteps.appendChild(li);
+      }
+    } else {
+      sopSteps.appendChild(el('li', { className: 'hint' }, 'Xem chi tiết trong tab Toàn văn Quy trình SOP.'));
     }
     sopContent.textContent = detail.runbook.content;
   } else {
     sopTitle.textContent = 'Quy trình Xử lý Chuẩn (SOP)';
+    sopSteps.appendChild(el('li', { className: 'hint' }, 'Chưa có quy trình SOP tương ứng.'));
     sopContent.textContent = 'Chưa có quy trình SOP tương ứng.';
   }
 
   clearAdvicePolling();
+  stopAdviceStream();
+  const streamBox = document.getElementById('advisor-stream-box');
+  if (streamBox) {
+    streamBox.classList.add('hidden');
+    document.getElementById('advisor-stream-text').replaceChildren();
+  }
   renderAdvice(detail.latest_advice || null);
   if (detail.latest_advice && detail.latest_advice.status === 'PENDING') {
     pollAdviceResult(detail.incident_id, 0);
@@ -1154,9 +1698,44 @@ async function loadMemoryTemplates() {
   }
 }
 
+initTheme();
+
 document.addEventListener('DOMContentLoaded', () => {
+  initTheme();
+  initSidebar();
+
+  document.getElementById('btn-theme-toggle').addEventListener('click', toggleTheme);
+  document.getElementById('btn-sidebar-toggle').addEventListener('click', toggleSidebar);
+
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && state.drawerOpen) {
+      closeIncidentDrawer();
+      return;
+    }
+    if (event.key !== '[' || event.ctrlKey || event.metaKey || event.altKey) return;
+    const tag = event.target && event.target.tagName ? event.target.tagName.toUpperCase() : '';
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    toggleSidebar();
+  });
+
+  document.getElementById('btn-open-detail').addEventListener('click', () => {
+    if (state.selectedIncidentId) {
+      openIncidentDrawer();
+    } else {
+      setNotice('incident-notice', 'Chưa có ca sự cố nào được chọn.', 'warn');
+    }
+  });
+  document.getElementById('btn-close-drawer').addEventListener('click', closeIncidentDrawer);
+  document.getElementById('drawer-backdrop').addEventListener('click', closeIncidentDrawer);
+  document.getElementById('btn-prev-incident').addEventListener('click', () => navigateIncident(-1));
+  document.getElementById('btn-next-incident').addEventListener('click', () => navigateIncident(1));
+  document.getElementById('btn-stop-advice').addEventListener('click', stopAdviceStream);
+
   for (const btn of document.querySelectorAll('.tab-btn')) {
     btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+  }
+  for (const btn of document.querySelectorAll('.subtab-btn')) {
+    btn.addEventListener('click', () => switchDetailTab(btn.dataset.subtab));
   }
 
   document.getElementById('btn-demo-scenario').addEventListener('click', ingestAndAnalyzeScenario);
@@ -1181,6 +1760,13 @@ document.addEventListener('DOMContentLoaded', () => {
     .addEventListener('click', () => requestIncidentAdvice(true));
 
   document.getElementById('btn-refresh-logs').addEventListener('click', loadStoredLogs);
+  document.getElementById('filter-service').addEventListener('change', loadStoredLogs);
+  document.getElementById('filter-level').addEventListener('change', loadStoredLogs);
+  document.getElementById('filter-trace').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      loadStoredLogs();
+    }
+  });
   document.getElementById('btn-ingest-sample').addEventListener('click', ingestSampleIncidentBatch);
   document.getElementById('btn-refresh-templates').addEventListener('click', loadStoredTemplates);
 

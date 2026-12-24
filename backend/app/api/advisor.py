@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import logging
+from collections.abc import Iterator
 from typing import Annotated
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response, status
+from fastapi.responses import StreamingResponse
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -92,3 +95,44 @@ def get_incident_advice(
             detail=f"Chưa có kết quả tư vấn AI cho ca sự cố {incident_id}.",
         )
     return advice
+
+
+@router.get("/incidents/{incident_id}/advise/stream")
+def stream_incident_advice(
+    incident_id: str,
+    session: Annotated[Session, Depends(get_db_session)],
+    advisor_service: Annotated[IncidentAdvisorService, Depends(get_advisor_service)],
+    force_refresh: bool = False,
+    top_k: int | None = Query(default=None, ge=1, le=10),
+) -> StreamingResponse:
+    """Phát luồng SSE kết quả tư vấn AI theo thời gian thực và lưu cache xuống CSDL."""
+    try:
+        found, stream_iter = advisor_service.stream_advice(
+            session,
+            incident_id,
+            force_refresh=force_refresh,
+            top_k=top_k,
+        )
+    except SQLAlchemyError as exc:
+        session.rollback()
+        raise_db_http_error(logger, exc, f"khởi tạo stream tư vấn AI cho sự cố {incident_id}")
+
+    if not found or stream_iter is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Không tìm thấy ca sự cố {incident_id}.",
+        )
+
+    def _sse_frames() -> Iterator[str]:
+        for event_name, payload in stream_iter:
+            serialized = json.dumps(payload, ensure_ascii=False)
+            yield f"event: {event_name}\ndata: {serialized}\n\n"
+
+    return StreamingResponse(
+        _sse_frames(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )

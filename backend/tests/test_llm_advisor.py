@@ -12,7 +12,7 @@ from app.llm_advisor import (
     KnowledgeRetriever,
     LocalAdvisorEngine,
 )
-from app.llm_advisor.engine import LlamaCppBackend
+from app.llm_advisor.engine import LlamaCppBackend, _parse_llm_output
 from tests.conftest import PROJECT_ROOT
 
 KNOWLEDGE_BASE_DIR = PROJECT_ROOT / "knowledge_base"
@@ -325,3 +325,173 @@ def test_local_advisor_serializes_concurrent_calls_and_llamacpp_uses_rlock(
         assert tracking_backend.total_calls == 5
     finally:
         engine.close()
+
+
+def test_local_advisor_stream_yields_sanitized_chunks_and_done_result() -> None:
+    class _StreamingStubBackend:
+        @property
+        def model_name(self) -> str:
+            return "mock-stream-qwen.gguf"
+
+        def generate(
+            self,
+            system_prompt: str,
+            user_prompt: str,
+            *,
+            max_tokens: int,
+            temperature: float,
+        ) -> str:
+            raise AssertionError("Phải ưu tiên generate_stream khi backend hỗ trợ")
+
+        def generate_stream(
+            self,
+            system_prompt: str,
+            user_prompt: str,
+            *,
+            max_tokens: int,
+            temperature: float,
+        ):
+            parts = [
+                "1. Tóm tắt sự cố:\n",
+                "Cạn kiệt pool core-database cho mã 001200",
+                "889911 [SOP-001#sec-1].\n\n",
+                "2. Phân tích nguyên nhân gốc & lan truyền:\n",
+                "Giao dịch giữ khóa lâu làm nghẽn query-service [SOP-001#sec-2].\n\n",
+                "3. Các bước kiểm tra và khắc phục ưu tiên:\n",
+                "1. Kiểm tra pg_stat_activity [SOP-001#sec-3].\n",
+            ]
+            yield from parts
+
+    retriever = KnowledgeRetriever(KNOWLEDGE_BASE_DIR)
+    engine = LocalAdvisorEngine(
+        retriever=retriever,
+        config=AdvisorConfig(enabled=True, timeout_seconds=2.0),
+        backend=_StreamingStubBackend(),
+    )
+    try:
+        events = list(engine.advise_stream(_sample_db_incident()))
+        assert events[0]["event"] == "start"
+        assert events[0]["data"]["advisor_mode"] == "local_gguf"
+
+        chunk_events = [ev for ev in events if ev["event"] == "chunk"]
+        assert len(chunk_events) >= 3
+        for ev in chunk_events:
+            assert "001200889911" not in ev["data"]["text"]
+
+        assert events[-1]["event"] == "done"
+        final_res = events[-1]["data"]
+        assert final_res.advisor_mode == "local_gguf"
+        assert "001200889911" not in final_res.summary
+        assert "<MASKED_ID_12>" in final_res.summary
+        assert len(final_res.recommended_steps) == 1
+        assert "[SOP-001#sec-3]" in final_res.recommended_steps[0]
+    finally:
+        engine.close()
+
+
+def test_local_advisor_stream_cancels_worker_on_early_close() -> None:
+    class _LongStreamBackend:
+        def __init__(self) -> None:
+            self.chunks_emitted = 0
+
+        @property
+        def model_name(self) -> str:
+            return "mock-long-stream.gguf"
+
+        def generate(
+            self,
+            system_prompt: str,
+            user_prompt: str,
+            *,
+            max_tokens: int,
+            temperature: float,
+        ) -> str:
+            return ""
+
+        def generate_stream(
+            self,
+            system_prompt: str,
+            user_prompt: str,
+            *,
+            max_tokens: int,
+            temperature: float,
+        ):
+            for idx in range(50):
+                time.sleep(0.02)
+                self.chunks_emitted += 1
+                yield f"Mảnh {idx} "
+
+    backend = _LongStreamBackend()
+    retriever = KnowledgeRetriever(KNOWLEDGE_BASE_DIR)
+    engine = LocalAdvisorEngine(
+        retriever=retriever,
+        config=AdvisorConfig(enabled=True, timeout_seconds=2.0),
+        backend=backend,
+    )
+    try:
+        gen = engine.advise_stream(_sample_db_incident())
+        start_ev = next(gen)
+        assert start_ev["event"] == "start"
+        first_chunk = next(gen)
+        assert first_chunk["event"] == "chunk"
+        gen.close()
+
+        time.sleep(0.12)
+        assert backend.chunks_emitted < 10
+    finally:
+        engine.close()
+
+
+def test_local_advisor_stream_timeout_falls_back_when_no_token_arrives() -> None:
+    retriever = KnowledgeRetriever(KNOWLEDGE_BASE_DIR)
+    slow_backend = _StubGGUFBackend("Chậm", sleep_seconds=0.3)
+    engine = LocalAdvisorEngine(
+        retriever=retriever,
+        config=AdvisorConfig(enabled=True, timeout_seconds=0.05),
+        backend=slow_backend,
+    )
+    try:
+        events = list(engine.advise_stream(_sample_db_incident()))
+        assert events[0]["event"] == "start"
+        assert events[-1]["event"] == "done"
+        final_res = events[-1]["data"]
+        assert final_res.advisor_mode == "structured_fallback"
+        assert final_res.fallback_reason == "llm_timeout"
+    finally:
+        engine.close()
+
+
+def test_parse_llm_output_groups_fenced_code_blocks_inside_steps() -> None:
+    sample_output = (
+        "1. Tóm tắt sự cố:\n"
+        "Bộ nhớ đệm redis-cache chạm ngưỡng maxmemory gây loại bỏ khóa hàng loạt.\n\n"
+        "2. Phân tích nguyên nhân gốc & lan truyền:\n"
+        "redis-cache đầy bộ nhớ làm auth-service và query-service quá tải.\n\n"
+        "3. Các bước kiểm tra và khắc phục ưu tiên:\n"
+        "1. **Bước 1 – Kiểm tra mức tiêu thụ bộ nhớ và tỷ lệ loại bỏ khóa:**\n"
+        "```bash\n"
+        "redis-cli INFO memory\n"
+        "redis-cli INFO stats | grep evicted_keys\n"
+        "```\n"
+        "2. **Bước 2 – Rà soát các nhóm khóa chiếm dung lượng lớn không có TTL:**\n"
+        "```bash\n"
+        "redis-cli --bigkeys\n"
+        "```\n"
+        "3. Bước\n"
+    )
+    summary, explanation, steps = _parse_llm_output(
+        sample_output,
+        fallback_summary="fb",
+        fallback_explanation="fb",
+        fallback_steps=("fb",),
+    )
+
+    assert "redis-cache" in summary
+    assert "auth-service" in explanation
+    assert len(steps) == 2
+    assert all(not s.startswith("```") for s in steps)
+    assert all(s.strip() != "Bước" for s in steps)
+    assert "redis-cli INFO memory" in steps[0]
+    assert "redis-cli INFO stats | grep evicted_keys" in steps[0]
+    assert "Bước 2" in steps[1]
+    assert "redis-cli --bigkeys" in steps[1]

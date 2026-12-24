@@ -36,11 +36,11 @@ class Settings(BaseSettings):
     )
     llm_enabled: bool = True
     llm_model_file: Path = PROJECT_ROOT / "models" / "qwen2.5-1.5b-instruct-q4_k_m.gguf"
-    llm_n_ctx: int = 2048
+    llm_n_ctx: int = 4096
     llm_n_threads: int = 4
-    llm_max_tokens: int = 512
+    llm_max_tokens: int = 768
     llm_temperature: float = 0.2
-    llm_timeout_seconds: float = 30.0
+    llm_timeout_seconds: float = 180.0
     llm_top_k_chunks: int = 4
 
     model_config = SettingsConfigDict(

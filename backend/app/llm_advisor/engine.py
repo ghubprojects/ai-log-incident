@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import importlib.util
 import logging
+import queue
 import re
 import threading
 import time
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,11 +27,11 @@ class AdvisorConfig:
 
     enabled: bool = True
     model_file: Path | None = None
-    n_ctx: int = 2048
+    n_ctx: int = 4096
     n_threads: int = 4
-    max_tokens: int = 512
+    max_tokens: int = 768
     temperature: float = 0.2
-    timeout_seconds: float = 30.0
+    timeout_seconds: float = 180.0
     top_k_chunks: int = 4
 
 
@@ -103,7 +104,7 @@ class LlamaCppBackend:
         self,
         model_file: Path,
         *,
-        n_ctx: int = 2048,
+        n_ctx: int = 4096,
         n_threads: int = 4,
     ) -> None:
         self._model_file = model_file
@@ -132,6 +133,7 @@ class LlamaCppBackend:
             self._llm = Llama(
                 model_path=str(self._model_file),
                 n_ctx=self._n_ctx,
+                n_batch=512,
                 n_threads=self._n_threads,
                 n_gpu_layers=0,
                 verbose=False,
@@ -162,6 +164,40 @@ class LlamaCppBackend:
             return ""
         message = choices[0].get("message") or {}
         return str(message.get("content", "")).strip()
+
+    def generate_stream(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        *,
+        max_tokens: int,
+        temperature: float,
+    ) -> Iterator[str]:
+        """Sinh phản hồi theo luồng từng token từ mô hình GGUF nội bộ."""
+        with self._lock:
+            llm = self._ensure_loaded()
+            stream = llm.create_chat_completion(
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                max_tokens=max(64, max_tokens),
+                temperature=max(0.0, temperature),
+                stream=True,
+            )
+            try:
+                for chunk in stream:
+                    choices = chunk.get("choices") or []
+                    if not choices:
+                        continue
+                    delta = choices[0].get("delta") or {}
+                    piece = delta.get("content")
+                    if piece:
+                        yield str(piece)
+            finally:
+                close_fn = getattr(stream, "close", None)
+                if callable(close_fn):
+                    close_fn()
 
 
 def _clean_markdown_line(text: str) -> str:
@@ -296,14 +332,83 @@ def _parse_llm_output(
         if raw_line.strip():
             section_map[target].append(raw_line.strip())
 
-    parsed_summary = " ".join(section_map["summary"]).strip() or fallback_summary
+    parsed_summary = "\n".join(section_map["summary"]).strip() or fallback_summary
     parsed_cause = "\n".join(section_map["cause"]).strip() or fallback_explanation
 
     parsed_steps: list[str] = []
+    in_code_block = False
+    has_numbered_step = False
+    current_parts: list[str] = []
+    code_lines: list[str] = []
+
+    def _flush_step() -> None:
+        if not current_parts:
+            return
+        combined = "\n".join(current_parts).strip()
+        if combined:
+            is_stub = bool(
+                re.match(
+                    r"^\*{0,2}\s*(?:bước|step)?\s*\d*\s*[:.–-]*\*{0,2}$",
+                    combined,
+                    re.IGNORECASE,
+                )
+            )
+            alnum_len = len(re.sub(r"[^\w]+", "", combined))
+            if not is_stub and alnum_len >= 8:
+                parsed_steps.append(combined)
+        current_parts.clear()
+
+    def _attach_code_block() -> None:
+        if not code_lines:
+            return
+        block = "```\n" + "\n".join(code_lines) + "\n```"
+        if current_parts:
+            current_parts.append(block)
+        else:
+            current_parts.append(block)
+        code_lines.clear()
+
     for line in section_map["steps"]:
-        cleaned = re.sub(r"^(?:\d+[.)]\s*|[-*•]\s*)", "", line).strip()
-        if cleaned:
-            parsed_steps.append(cleaned)
+        stripped = line.strip()
+        if stripped.startswith("```"):
+            if not in_code_block:
+                in_code_block = True
+                code_lines.clear()
+            else:
+                in_code_block = False
+                _attach_code_block()
+            continue
+
+        if in_code_block:
+            code_lines.append(line)
+            continue
+
+        is_numbered = bool(
+            re.match(r"^(?:\*{0,2}\s*\d+[.)]\s+|\*{0,2}\s*Bước\s+\d+\b)", stripped, re.IGNORECASE)
+        )
+        is_bullet = bool(re.match(r"^[-*•]\s+", stripped))
+
+        if is_numbered:
+            has_numbered_step = True
+            _flush_step()
+            cleaned = re.sub(r"^\*{1,2}\s*(?=\d+[.)])", "", stripped)
+            cleaned = re.sub(r"^\d+[.)]\s*", "", cleaned).strip()
+            if cleaned:
+                current_parts.append(cleaned)
+        elif is_bullet and not has_numbered_step:
+            _flush_step()
+            cleaned = re.sub(r"^[-*•]\s*", "", stripped).strip()
+            if cleaned:
+                current_parts.append(cleaned)
+        elif stripped:
+            if not current_parts:
+                current_parts.append(stripped)
+            else:
+                current_parts.append(stripped)
+
+    if code_lines:
+        _attach_code_block()
+    _flush_step()
 
     final_steps = tuple(parsed_steps[:6]) if parsed_steps else fallback_steps
     return parsed_summary, parsed_cause, final_steps
@@ -508,14 +613,16 @@ class LocalAdvisorEngine:
         ]
         return summary, root_cause_explanation, recommended_steps, "\n".join(raw_lines)
 
-    def advise(
+    def _prepare_advice_inputs(
         self,
         incident: IncidentContext,
         *,
         top_k: int | None = None,
-    ) -> IncidentAdviceResult:
-        """Truy hồi SOP/hướng dẫn liên quan và sinh tư vấn xử lý cho một sự cố đã gom gọn."""
-        t0 = time.perf_counter()
+    ) -> tuple[
+        Any,
+        tuple[AdvisorCitation, ...],
+        tuple[str, str, tuple[str, ...], str],
+    ]:
         k = top_k if top_k is not None else self._config.top_k_chunks
         retrieved = self._retriever.retrieve_for_incident(incident, top_k=k)
         prompt = self._prompt_builder.build(incident, retrieved)
@@ -532,9 +639,19 @@ class LocalAdvisorEngine:
             for item in retrieved
             if item.chunk.chunk_id in included_ids
         )
+        fallback_sections = self._build_structured_sections(incident, retrieved, citations)
+        return prompt, citations, fallback_sections
 
-        fb_summary, fb_explanation, fb_steps, fb_raw = self._build_structured_sections(
-            incident, retrieved, citations
+    def advise(
+        self,
+        incident: IncidentContext,
+        *,
+        top_k: int | None = None,
+    ) -> IncidentAdviceResult:
+        """Truy hồi SOP/hướng dẫn liên quan và sinh tư vấn xử lý cho một sự cố đã gom gọn."""
+        t0 = time.perf_counter()
+        prompt, citations, (fb_summary, fb_explanation, fb_steps, fb_raw) = (
+            self._prepare_advice_inputs(incident, top_k=top_k)
         )
 
         status = self.get_status()
@@ -606,3 +723,209 @@ class LocalAdvisorEngine:
             raw_response=fb_raw,
             fallback_reason=fallback_reason,
         )
+
+    def advise_stream(
+        self,
+        incident: IncidentContext,
+        *,
+        top_k: int | None = None,
+    ) -> Iterator[dict[str, Any]]:
+        """Truy hồi SOP và phát từng mảnh phản hồi AI đã lọc PII theo luồng."""
+        t0 = time.perf_counter()
+        prompt, citations, (fb_summary, fb_explanation, fb_steps, fb_raw) = (
+            self._prepare_advice_inputs(incident, top_k=top_k)
+        )
+
+        status = self.get_status()
+        planned_model = (
+            Path(status.model_file).name
+            if status.active_mode == "local_gguf" and status.model_file
+            else "structured-rag-v1"
+        )
+        yield {
+            "event": "start",
+            "data": {
+                "incident_id": incident.incident_id,
+                "advisor_mode": status.active_mode,
+                "model_name": planned_model,
+                "citations": [
+                    {
+                        "chunk_id": cit.chunk_id,
+                        "doc_id": cit.doc_id,
+                        "title": cit.title,
+                        "section_heading": cit.section_heading,
+                        "score": cit.score,
+                    }
+                    for cit in citations
+                ],
+            },
+        }
+
+        if status.active_mode == "local_gguf":
+            cancel_event = threading.Event()
+            future: Any = None
+            try:
+                backend = self._resolve_backend()
+                token_queue: queue.Queue[tuple[str, Any]] = queue.Queue()
+
+                def _stream_worker() -> None:
+                    stream_iter: Any = None
+                    try:
+                        stream_fn = getattr(backend, "generate_stream", None)
+                        if callable(stream_fn):
+                            stream_iter = stream_fn(
+                                prompt.system_prompt,
+                                prompt.user_prompt,
+                                max_tokens=self._config.max_tokens,
+                                temperature=self._config.temperature,
+                            )
+                            for piece in stream_iter:
+                                if cancel_event.is_set():
+                                    break
+                                if piece:
+                                    token_queue.put(("chunk", str(piece)))
+                        else:
+                            if not cancel_event.is_set():
+                                full_text = backend.generate(
+                                    prompt.system_prompt,
+                                    prompt.user_prompt,
+                                    max_tokens=self._config.max_tokens,
+                                    temperature=self._config.temperature,
+                                )
+                                if full_text and not cancel_event.is_set():
+                                    token_queue.put(("chunk", str(full_text)))
+                        token_queue.put(("end", None))
+                    except Exception as exc:
+                        token_queue.put(("error", exc))
+                    finally:
+                        close_fn = getattr(stream_iter, "close", None)
+                        if callable(close_fn):
+                            close_fn()
+
+                future = self._get_executor().submit(_stream_worker)
+                base_timeout = max(0.05, self._config.timeout_seconds)
+                first_token_deadline = t0 + base_timeout
+                total_deadline = t0 + max(base_timeout * 2.0, base_timeout + 60.0)
+                received_any_token = False
+                accumulated_raw = ""
+                prev_sanitized = ""
+
+                while True:
+                    now = time.perf_counter()
+                    if not received_any_token:
+                        remaining = first_token_deadline - now
+                        if remaining <= 0:
+                            raise TimeoutError("Local LLM stream timed out before first token")
+                    else:
+                        total_remaining = total_deadline - now
+                        if total_remaining <= 0:
+                            if len(prev_sanitized.strip()) >= 80:
+                                cancel_event.set()
+                                break
+                            raise TimeoutError("Local LLM stream exceeded total deadline")
+                        remaining = min(total_remaining, base_timeout)
+
+                    try:
+                        kind, payload = token_queue.get(timeout=remaining)
+                    except queue.Empty as exc:
+                        if received_any_token and len(prev_sanitized.strip()) >= 80:
+                            cancel_event.set()
+                            break
+                        raise TimeoutError("Local LLM stream timed out") from exc
+
+                    if kind == "error":
+                        raise payload
+                    if kind == "end":
+                        break
+                    received_any_token = True
+                    accumulated_raw += str(payload)
+                    sanitized_so_far = default_sanitizer.sanitize(
+                        accumulated_raw
+                    ).sanitized_message
+                    safe_delta = (
+                        sanitized_so_far[len(prev_sanitized) :]
+                        if sanitized_so_far.startswith(prev_sanitized)
+                        else ""
+                    )
+                    prev_sanitized = sanitized_so_far
+                    yield {
+                        "event": "chunk",
+                        "data": {
+                            "delta": safe_delta,
+                            "text": sanitized_so_far,
+                        },
+                    }
+
+                sanitized_llm = default_sanitizer.sanitize(
+                    accumulated_raw
+                ).sanitized_message.strip()
+                if sanitized_llm:
+                    summary, explanation, steps = _parse_llm_output(
+                        sanitized_llm,
+                        fallback_summary=fb_summary,
+                        fallback_explanation=fb_explanation,
+                        fallback_steps=fb_steps,
+                    )
+                    latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+                    yield {
+                        "event": "done",
+                        "data": IncidentAdviceResult(
+                            incident_id=incident.incident_id,
+                            summary=summary,
+                            root_cause_explanation=explanation,
+                            recommended_steps=steps,
+                            citations=citations,
+                            advisor_mode="local_gguf",
+                            model_name=backend.model_name,
+                            latency_ms=latency_ms,
+                            raw_response=sanitized_llm,
+                            fallback_reason=None,
+                        ),
+                    }
+                    return
+                fallback_reason = "llm_empty_response"
+            except (TimeoutError, queue.Empty):
+                logger.warning(
+                    "Local LLM stream vượt quá timeout (%.2fs) cho sự cố %s; "
+                    "chuyển sang fallback.",
+                    self._config.timeout_seconds,
+                    incident.incident_id,
+                )
+                fallback_reason = "llm_timeout"
+            except Exception as exc:
+                logger.warning(
+                    "Local LLM stream gặp lỗi khi xử lý sự cố %s (%s); chuyển sang fallback.",
+                    incident.incident_id,
+                    exc,
+                )
+                fallback_reason = "llm_runtime_error"
+            finally:
+                cancel_event.set()
+                if future is not None:
+                    future.cancel()
+        else:
+            fallback_reason = status.reason
+
+        yield {
+            "event": "chunk",
+            "data": {
+                "delta": fb_raw,
+                "text": fb_raw,
+            },
+        }
+        latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        yield {
+            "event": "done",
+            "data": IncidentAdviceResult(
+                incident_id=incident.incident_id,
+                summary=fb_summary,
+                root_cause_explanation=fb_explanation,
+                recommended_steps=fb_steps,
+                citations=citations,
+                advisor_mode="structured_fallback",
+                model_name="structured-rag-v1",
+                latency_ms=latency_ms,
+                raw_response=fb_raw,
+                fallback_reason=fallback_reason,
+            ),
+        }

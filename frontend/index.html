@@ -1,263 +1,415 @@
 <!DOCTYPE html>
-<html lang="vi">
+<html lang="vi" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Hệ thống Ứng dụng AI Phân tích Nhật ký và Hỗ trợ Xử lý Sự cố</title>
+  <title>AI Log &amp; Incident · C06</title>
   <link rel="stylesheet" href="/static/css/dashboard.css" />
   <script src="/static/js/dashboard.js" defer></script>
 </head>
 <body>
-  <header>
-    <div>
-      <h1>Hệ thống Ứng dụng AI Phân tích Nhật ký và Hỗ trợ Xử lý Sự cố</h1>
-      <div class="hint">Tổ Kỹ thuật (C06) – Vận hành độc lập 100% Offline (Không phụ thuộc CDN ngoài)</div>
-    </div>
-    <div class="status-group">
-      <span class="badge" id="status-badge">API: Đang kiểm tra...</span>
-      <span class="badge warn" id="db-badge">PostgreSQL: Đang kiểm tra...</span>
-      <span class="badge warn" id="redis-badge">Redis: Đang kiểm tra...</span>
-      <span class="badge warn" id="advisor-badge">AI Advisor: Đang kiểm tra...</span>
-    </div>
-  </header>
-
-  <section class="kpi-grid" aria-label="Tổng quan vận hành">
-    <div class="kpi-card">
-      <div class="kpi-label">Dịch vụ đang giám sát</div>
-      <div class="kpi-value ok" id="kpi-services">0</div>
-    </div>
-    <div class="kpi-card">
-      <div class="kpi-label">Ca sự cố đang mở</div>
-      <div class="kpi-value danger" id="kpi-open-incidents">0</div>
-    </div>
-    <div class="kpi-card">
-      <div class="kpi-label">Nhật ký gần nhất (hiển thị)</div>
-      <div class="kpi-value accent" id="kpi-logs">0</div>
-    </div>
-    <div class="kpi-card">
-      <div class="kpi-label">Mẫu chuẩn hóa (Drain3)</div>
-      <div class="kpi-value warn" id="kpi-templates">0</div>
-    </div>
-  </section>
-
-  <nav class="tabs" aria-label="Điều hướng phân hệ">
-    <button class="tab-btn active" data-tab="tab-incidents">Giám sát Sự cố &amp; Khoanh vùng RCA</button>
-    <button class="tab-btn" data-tab="tab-logs">Luồng Nhật ký &amp; Mẫu Drain3</button>
-    <button class="tab-btn" data-tab="tab-diagnostics">Công cụ Kiểm thử Kỹ thuật</button>
-  </nav>
-
-  <main>
-    <section id="tab-incidents" class="tab-panel stack">
-      <div class="card">
-        <div class="toolbar">
-          <select id="demo-scenario" aria-label="Chọn kịch bản sự cố trình diễn">
-            <option value="db_pool_exhaustion">Kịch bản 1: Cạn kiệt Connection Pool (core-database)</option>
-            <option value="auth_keystore_error">Kịch bản 2: Lỗi chứng thư số (auth-service)</option>
-            <option value="redis_oom_eviction">Kịch bản 3: Tràn bộ nhớ đệm (redis-cache)</option>
-            <option value="query_upstream_timeout">Kịch bản 4: Nghẽn Worker Pool (query-service)</option>
-            <option value="network_partition_error">Kịch bản 5: Gián đoạn Kết nối Mạng (sync-worker)</option>
-          </select>
-          <button id="btn-demo-scenario" class="success">Bơm Lô Sự cố &amp; Phân tích ngay</button>
-          <button id="btn-run-analysis">Chạy Phân tích Sự cố</button>
-          <select id="filter-incident-status" aria-label="Lọc trạng thái sự cố">
-            <option value="">Tất cả trạng thái</option>
-            <option value="OPEN">OPEN</option>
-            <option value="INVESTIGATING">INVESTIGATING</option>
-            <option value="RESOLVED">RESOLVED</option>
-          </select>
-          <button id="btn-refresh-incidents" class="secondary">Tải lại Sự cố</button>
+  <div class="arc-layout" id="arc-layout">
+    <aside class="arc-sidebar" id="arc-sidebar" aria-label="Thanh điều hướng không gian làm việc">
+      <div class="sidebar-header">
+        <div class="brand">
+          <span class="brand-code">C06</span>
+          <div class="brand-text">
+            <span class="brand-name">AI Log &amp; Incident</span>
+          </div>
         </div>
-        <div id="incident-notice" class="notice">
-          Chọn kịch bản hoặc bấm "Chạy Phân tích Sự cố" để khoanh vùng dịch vụ gốc và đối sánh quy trình SOP.
+        <button
+          id="btn-sidebar-toggle"
+          class="icon-btn"
+          type="button"
+          aria-label="Thu gọn hoặc mở rộng thanh bên"
+          title="Thu gọn / Mở rộng thanh bên (phím [)"
+        >
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="3" width="18" height="18" rx="2" />
+            <line x1="9" y1="3" x2="9" y2="21" />
+          </svg>
+        </button>
+      </div>
+
+      <nav class="arc-nav" aria-label="Phân hệ chức năng">
+        <button class="tab-btn active" data-tab="tab-incidents" type="button" title="Sự cố &amp; Khoanh vùng RCA">
+          <svg class="nav-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9" />
+            <line x1="12" y1="8" x2="12" y2="12" />
+            <line x1="12" y1="16" x2="12.01" y2="16" />
+          </svg>
+          <span class="nav-label">Sự cố &amp; RCA</span>
+        </button>
+
+        <button class="tab-btn" data-tab="tab-logs" type="button" title="Luồng Nhật ký &amp; Drain3">
+          <svg class="nav-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="4" y1="6" x2="20" y2="6" />
+            <line x1="4" y1="12" x2="20" y2="12" />
+            <line x1="4" y1="18" x2="14" y2="18" />
+          </svg>
+          <span class="nav-label">Luồng Nhật ký</span>
+        </button>
+
+        <button class="tab-btn" data-tab="tab-diagnostics" type="button" title="Công cụ Kiểm thử Kỹ thuật">
+          <svg class="nav-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="4 17 10 11 4 5" />
+            <line x1="12" y1="19" x2="20" y2="19" />
+          </svg>
+          <span class="nav-label">Kiểm thử</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-section">
+        <div class="section-heading">HẠ TẦNG</div>
+        <div class="health-list" aria-label="Trạng thái thành phần hệ thống">
+          <div class="health-row" id="status-badge" title="Đang kiểm tra kết nối API">
+            <span class="status-dot"></span>
+            <span class="health-name">API</span>
+            <span class="health-state">Kiểm tra...</span>
+          </div>
+          <div class="health-row warn" id="db-badge" title="Đang kiểm tra kết nối PostgreSQL">
+            <span class="status-dot"></span>
+            <span class="health-name">PostgreSQL</span>
+            <span class="health-state">Kiểm tra...</span>
+          </div>
+          <div class="health-row warn" id="redis-badge" title="Đang kiểm tra kết nối Redis">
+            <span class="status-dot"></span>
+            <span class="health-name">Redis</span>
+            <span class="health-state">Kiểm tra...</span>
+          </div>
+          <div class="health-row warn" id="advisor-badge" title="Đang kiểm tra trạng thái AI Advisor">
+            <span class="status-dot"></span>
+            <span class="health-name">AI</span>
+            <span class="health-state">Kiểm tra...</span>
+          </div>
         </div>
       </div>
 
-      <div class="rca-split">
-        <section class="card">
-          <h2>Sơ đồ Phụ thuộc Dịch vụ &amp; Khoanh vùng Lỗi gốc</h2>
-          <div class="topo-wrap">
-            <svg id="topology-svg" class="topo-svg" viewBox="0 0 680 340" role="img" aria-label="Đồ thị phụ thuộc dịch vụ"></svg>
+      <div class="sidebar-footer">
+        <button
+          id="btn-theme-toggle"
+          class="theme-btn"
+          type="button"
+          aria-label="Chuyển đổi giao diện Sáng hoặc Tối"
+          title="Chuyển đổi giao diện Sáng / Tối"
+        ></button>
+      </div>
+    </aside>
+
+    <div class="arc-canvas">
+      <header class="workspace-header">
+        <div class="workspace-heading">
+          <h1 id="workspace-title">Giám sát Sự cố &amp; Khoanh vùng RCA</h1>
+          <span class="workspace-sub" id="workspace-subtitle">100% Offline · Thuần CPU</span>
+        </div>
+        <span class="mode-tag">OFFLINE</span>
+      </header>
+
+      <div class="workspace-body">
+        <section class="metrics-strip" aria-label="Tổng quan vận hành">
+          <div class="metric-cell">
+            <span class="metric-label">Dịch vụ giám sát</span>
+            <span class="metric-value" id="kpi-services">0</span>
           </div>
-          <div class="legend-row">
-            <span class="legend-item"><span class="legend-dot dot-root"></span>Dịch vụ gây lỗi gốc</span>
-            <span class="legend-item"><span class="legend-dot dot-impacted"></span>Bị ảnh hưởng dây chuyền</span>
-            <span class="legend-item"><span class="legend-dot dot-blast"></span>Nguy cơ lan truyền (Blast Radius)</span>
-            <span class="legend-item"><span class="legend-dot dot-healthy"></span>Bình thường</span>
+          <div class="metric-cell">
+            <span class="metric-label">Ca sự cố đang mở</span>
+            <span class="metric-value danger" id="kpi-open-incidents">0</span>
+          </div>
+          <div class="metric-cell">
+            <span class="metric-label">Nhật ký tập trung</span>
+            <span class="metric-value" id="kpi-logs">0</span>
+          </div>
+          <div class="metric-cell">
+            <span class="metric-label">Mẫu Drain3</span>
+            <span class="metric-value" id="kpi-templates">0</span>
           </div>
         </section>
 
-        <section class="card">
-          <h2>Danh sách Cảnh báo Sự cố (Incidents)</h2>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Mã sự cố</th>
-                  <th>Mức độ</th>
-                  <th>Dịch vụ gốc</th>
-                  <th>Trạng thái</th>
-                  <th>Nhóm lỗi</th>
-                </tr>
-              </thead>
-              <tbody id="incidents-tbody">
-                <tr><td colspan="5">Đang tải danh sách sự cố...</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </section>
+        <main>
+          <section id="tab-incidents" class="tab-panel stack">
+            <div class="panel control-panel">
+              <div class="control-bar">
+                <div class="control-group">
+                  <label class="inline-label" for="filter-incident-status">Trạng thái</label>
+                  <select id="filter-incident-status" aria-label="Lọc trạng thái sự cố">
+                    <option value="">Tất cả</option>
+                    <option value="OPEN">OPEN</option>
+                    <option value="INVESTIGATING">INVESTIGATING</option>
+                    <option value="RESOLVED">RESOLVED</option>
+                  </select>
+                  <button id="btn-refresh-incidents" class="btn-secondary" type="button">Tải lại</button>
+                </div>
+                <div class="control-group">
+                  <button id="btn-run-analysis" class="btn-primary" type="button">Chạy Phân tích Sự cố</button>
+                </div>
+              </div>
+
+              <details class="demo-drawer">
+                <summary class="demo-summary">
+                  <span>Kịch bản giả lập (Trình diễn)</span>
+                  <span class="demo-hint">Chọn và bơm nhanh dữ liệu lỗi lan truyền</span>
+                </summary>
+                <div class="demo-body">
+                  <select id="demo-scenario" aria-label="Chọn kịch bản sự cố trình diễn">
+                    <option value="db_pool_exhaustion">1. Cạn kiệt Connection Pool (core-database)</option>
+                    <option value="auth_keystore_error">2. Lỗi chứng thư số (auth-service)</option>
+                    <option value="redis_oom_eviction">3. Tràn bộ nhớ đệm (redis-cache)</option>
+                    <option value="query_upstream_timeout">4. Nghẽn Worker Pool (query-service)</option>
+                    <option value="network_partition_error">5. Gián đoạn Kết nối Mạng (sync-worker)</option>
+                  </select>
+                  <button id="btn-demo-scenario" class="btn-secondary" type="button">
+                    Bơm Lô &amp; Phân tích
+                  </button>
+                </div>
+              </details>
+
+              <div id="incident-notice" class="notice">
+                Sẵn sàng phân tích nhật ký 60 phút gần nhất.
+              </div>
+            </div>
+
+            <div class="rca-split">
+              <section class="panel">
+                <div class="panel-header">
+                  <h2>Sơ đồ Phụ thuộc &amp; Khoanh vùng Lỗi gốc</h2>
+                  <span class="hint">Nhấp dịch vụ để lọc log</span>
+                </div>
+                <div class="topo-wrap">
+                  <svg id="topology-svg" class="topo-svg" viewBox="0 0 760 360" role="img" aria-label="Đồ thị phụ thuộc dịch vụ"></svg>
+                </div>
+                <div class="legend-row">
+                  <span class="legend-item"><span class="legend-dot dot-root"></span>Lỗi gốc</span>
+                  <span class="legend-item"><span class="legend-dot dot-impacted"></span>Ảnh hưởng trực tiếp</span>
+                  <span class="legend-item"><span class="legend-dot dot-blast"></span>Nguy cơ lan truyền</span>
+                  <span class="legend-item"><span class="legend-dot dot-healthy"></span>Ổn định</span>
+                </div>
+              </section>
+
+              <section class="panel">
+                <div class="panel-header">
+                  <h2>Danh sách Sự cố</h2>
+                  <div class="btn-row">
+                    <span class="hint">Nhấp dòng để mở chi tiết</span>
+                    <button id="btn-open-detail" class="btn-secondary btn-xs" type="button">Chi tiết</button>
+                  </div>
+                </div>
+                <div class="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Mã sự cố</th>
+                        <th>Mức độ</th>
+                        <th>Dịch vụ gốc</th>
+                        <th>Trạng thái</th>
+                        <th>Nhóm lỗi</th>
+                      </tr>
+                    </thead>
+                    <tbody id="incidents-tbody">
+                      <tr><td colspan="5">Đang tải...</td></tr>
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            </div>
+          </section>
+
+          <section id="tab-logs" class="tab-panel stack hidden">
+            <section class="panel">
+              <div class="panel-header">
+                <h2>Luồng Nhật ký Tập trung</h2>
+                <div class="btn-row">
+                  <button id="btn-ingest-sample" class="btn-secondary" type="button">Bơm lô mẫu</button>
+                  <button id="btn-refresh-logs" class="btn-primary" type="button">Tải lại</button>
+                </div>
+              </div>
+              <div class="toolbar">
+                <select id="filter-service" aria-label="Lọc theo dịch vụ">
+                  <option value="">Tất cả dịch vụ</option>
+                </select>
+                <select id="filter-level" aria-label="Lọc theo mức độ">
+                  <option value="">Tất cả mức độ</option>
+                  <option value="INFO">INFO</option>
+                  <option value="WARN">WARN</option>
+                  <option value="ERROR">ERROR</option>
+                  <option value="CRITICAL">CRITICAL</option>
+                </select>
+                <input id="filter-trace" placeholder="trace_id (vd: tr-880001)..." />
+              </div>
+              <div id="stream-notice" class="notice">Sẵn sàng tra cứu nhật ký đã che mờ PII.</div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Thời gian</th>
+                      <th>Dịch vụ</th>
+                      <th>Mức độ</th>
+                      <th>Mã mẫu</th>
+                      <th>Trace ID</th>
+                      <th>Nội dung đã ẩn PII</th>
+                    </tr>
+                  </thead>
+                  <tbody id="logs-tbody">
+                    <tr><td colspan="6">Đang tải...</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            <section class="panel">
+              <div class="panel-header">
+                <h2>Mẫu Nhật ký Chuẩn hóa (Drain3)</h2>
+                <button id="btn-refresh-templates" class="btn-secondary" type="button">Tải lại</button>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Mã mẫu</th>
+                      <th>Dịch vụ</th>
+                      <th>Tần suất</th>
+                      <th>Mẫu chuẩn hóa</th>
+                    </tr>
+                  </thead>
+                  <tbody id="templates-tbody">
+                    <tr><td colspan="4">Đang tải...</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </section>
+
+          <section id="tab-diagnostics" class="tab-panel hidden">
+            <div class="grid">
+              <section class="panel">
+                <h2>1. Lọc ẩn Dữ liệu Nhạy cảm</h2>
+                <p class="field-hint">Kiểm tra che mờ CCCD 12 số, JWT, secret và mật khẩu URI.</p>
+                <textarea id="raw-log" rows="3">PoolTimeoutException: failed acquiring DB connection for citizen_id=001200889911 (token=my_secret_key_99)</textarea>
+                <div class="btn-row">
+                  <button id="btn-sanitize" class="btn-primary" type="button">Kiểm tra Masking</button>
+                </div>
+                <pre id="sanitize-out">Chưa chạy kiểm thử.</pre>
+              </section>
+
+              <section class="panel">
+                <h2>2. Khoanh vùng Lỗi gốc (RCA)</h2>
+                <p class="field-hint">Danh sách dịch vụ bất thường phân tách bởi dấu phẩy.</p>
+                <input id="anomalous-list" value="api-gateway, query-service, core-database" />
+                <div class="btn-row">
+                  <button id="btn-rca" class="btn-primary" type="button">Suy luận Lỗi gốc</button>
+                </div>
+                <pre id="rca-out">Chưa chạy kiểm thử.</pre>
+              </section>
+
+              <section class="panel">
+                <h2>3. Chuẩn hóa &amp; Bóc tách Mẫu (Drain3)</h2>
+                <p class="field-hint">Thử nghiệm chuẩn hóa trường dữ liệu và trích xuất template trên RAM.</p>
+                <input id="parse-service" value="query-service" />
+                <textarea id="parse-log" rows="3">Record lookup id=001200012345 cache_hit=true latency_ms=24 trace_id=tr-850800</textarea>
+                <div class="btn-row">
+                  <button id="btn-parse" class="btn-primary" type="button">Phân tích Mẫu</button>
+                  <button id="btn-templates" class="btn-secondary" type="button">Danh mục Mẫu (RAM)</button>
+                </div>
+                <pre id="parse-out">Chưa chạy kiểm thử.</pre>
+              </section>
+            </div>
+          </section>
+        </main>
+      </div>
+    </div>
+  </div>
+
+  <div id="drawer-backdrop" class="drawer-backdrop hidden" aria-hidden="true"></div>
+  <aside class="drawer" id="incident-drawer" aria-hidden="true" aria-label="Chi tiết ca sự cố">
+    <div class="drawer-header">
+      <h2 id="detail-title">Chi tiết Ca Sự cố</h2>
+      <div class="drawer-nav">
+        <button id="btn-prev-incident" class="icon-btn" type="button" title="Sự cố mới hơn">‹</button>
+        <button id="btn-next-incident" class="icon-btn" type="button" title="Sự cố trước đó">›</button>
+        <button id="btn-close-drawer" class="icon-btn" type="button" title="Đóng (Esc)">×</button>
+      </div>
+    </div>
+
+    <div class="drawer-status-bar">
+      <div class="btn-row" role="group" aria-label="Cập nhật trạng thái sự cố">
+        <button id="btn-status-investigating" class="btn-ghost" type="button">Đang xử lý</button>
+        <button id="btn-status-resolved" class="btn-ghost" type="button">Đã khắc phục</button>
+        <button id="btn-status-reopen" class="btn-ghost" type="button">Mở lại</button>
+      </div>
+      <span class="hint">Esc để đóng</span>
+    </div>
+
+    <div class="drawer-body" id="incident-detail-card">
+      <div id="detail-grid" class="meta-strip"></div>
+
+      <div class="subtabs" role="tablist" aria-label="Góc nhìn chi tiết sự cố">
+        <button class="subtab-btn active" data-subtab="detail-tab-overview" type="button">
+          Phân tích AI &amp; Điểm bất thường
+        </button>
+        <button class="subtab-btn" data-subtab="detail-tab-sop" type="button">
+          Toàn văn Quy trình SOP
+        </button>
       </div>
 
-      <section class="card" id="incident-detail-card">
-        <div class="card-header">
-          <h2 id="detail-title">Chi tiết Ca Sự cố (Chưa chọn)</h2>
-          <div class="btn-row" style="margin-bottom: 0;">
-            <button id="btn-status-investigating" class="warn">Đang xử lý</button>
-            <button id="btn-status-resolved" class="success">Đã khắc phục</button>
-            <button id="btn-status-reopen" class="secondary">Mở lại</button>
+      <div id="detail-tab-overview" class="subtab-panel">
+        <div class="drawer-stack">
+          <div class="section-block" id="advisor-panel">
+            <div class="advisor-header">
+              <div class="advisor-title-row">
+                <h3>Trợ lý AI Tư vấn Khắc phục</h3>
+                <span class="pill mode-pending" id="advisor-mode-pill">Chưa phân tích</span>
+              </div>
+              <div class="btn-row">
+                <button id="btn-generate-advice" class="btn-primary" type="button">Đề xuất AI</button>
+                <button id="btn-refresh-advice" class="btn-secondary" type="button">Phân tích lại</button>
+                <button id="btn-stop-advice" class="btn-ghost hidden" type="button">Dừng</button>
+              </div>
+            </div>
+            <div id="advisor-meta" class="advisor-meta">
+              Chọn sự cố và bấm "Đề xuất AI" để tra cứu SOP và sinh hướng xử lý theo luồng trực tiếp.
+            </div>
+            <div id="advisor-stream-box" class="stream-box hidden">
+              <div id="advisor-stream-text" class="advisor-text"></div>
+              <span class="stream-cursor" aria-hidden="true"></span>
+            </div>
+            <div id="advisor-body" class="advisor-body hidden">
+              <div class="advisor-section">
+                <h4>Tóm tắt sự cố</h4>
+                <div id="advisor-summary" class="advisor-text"></div>
+              </div>
+              <div class="advisor-section">
+                <h4>Nguyên nhân gốc &amp; lan truyền</h4>
+                <div id="advisor-explanation" class="advisor-text"></div>
+              </div>
+              <div class="advisor-section">
+                <h4>Các bước khắc phục ưu tiên</h4>
+                <ol id="advisor-steps" class="sop-steps"></ol>
+              </div>
+              <div class="advisor-section">
+                <h4>Nguồn SOP trích dẫn</h4>
+                <div id="advisor-citations" class="citation-list"></div>
+              </div>
+            </div>
           </div>
-        </div>
 
-        <div id="detail-grid" class="detail-grid"></div>
-
-        <div class="rca-split">
-          <div>
-            <h3>Điểm Bất thường theo Dịch vụ</h3>
+          <div class="section-block">
+            <h3>Điểm Bất thường theo Dịch vụ (ML)</h3>
             <div id="anomaly-bars" class="score-list">
-              <div class="hint">Chọn một ca sự cố để xem chi tiết bất thường.</div>
+              <div class="hint">Chưa có dữ liệu bất thường.</div>
             </div>
           </div>
-          <div>
-            <h3 id="sop-title">Quy trình Xử lý Chuẩn (SOP)</h3>
+
+          <div class="section-block">
+            <h3>Các bước SOP tóm tắt</h3>
             <ol id="sop-steps" class="sop-steps"></ol>
-            <pre id="sop-content">Chưa có quy trình SOP được liên kết.</pre>
           </div>
         </div>
-
-        <div class="advisor-panel" id="advisor-panel">
-          <div class="advisor-header">
-            <div class="advisor-title-row">
-              <h3>Trợ lý AI Tư vấn Khắc phục (LLM + RAG Nội bộ)</h3>
-              <span class="pill mode-pending" id="advisor-mode-pill">Chưa phân tích</span>
-            </div>
-            <div class="btn-row" style="margin-bottom: 0;">
-              <button id="btn-generate-advice">Đề xuất hướng xử lý AI</button>
-              <button id="btn-refresh-advice" class="secondary">Phân tích lại</button>
-            </div>
-          </div>
-          <div id="advisor-meta" class="advisor-meta">
-            Chọn một ca sự cố và bấm "Đề xuất hướng xử lý AI" để sinh phân tích kèm trích dẫn SOP nội bộ.
-          </div>
-          <div id="advisor-body" class="advisor-body hidden">
-            <div class="advisor-block">
-              <h4>Tóm tắt sự cố</h4>
-              <div id="advisor-summary" class="advisor-text"></div>
-            </div>
-            <div class="advisor-block">
-              <h4>Phân tích nguyên nhân gốc &amp; lan truyền</h4>
-              <div id="advisor-explanation" class="advisor-text"></div>
-            </div>
-            <div class="advisor-block">
-              <h4>Các bước kiểm tra và khắc phục ưu tiên</h4>
-              <ol id="advisor-steps" class="sop-steps"></ol>
-            </div>
-            <div class="advisor-block">
-              <h4>Nguồn SOP &amp; Tài liệu trích dẫn</h4>
-              <div id="advisor-citations" class="citation-list"></div>
-            </div>
-          </div>
-        </div>
-      </section>
-    </section>
-
-    <section id="tab-logs" class="tab-panel stack hidden">
-      <section class="card">
-        <h2>Luồng Nhật ký Tập trung (PostgreSQL + Drain3 + Redis)</h2>
-        <div class="toolbar">
-          <select id="filter-service" aria-label="Lọc theo dịch vụ">
-            <option value="">Tất cả dịch vụ</option>
-          </select>
-          <select id="filter-level" aria-label="Lọc theo mức độ">
-            <option value="">Tất cả mức độ</option>
-            <option value="INFO">INFO</option>
-            <option value="WARN">WARN</option>
-            <option value="ERROR">ERROR</option>
-            <option value="CRITICAL">CRITICAL</option>
-          </select>
-          <input id="filter-trace" placeholder="Lọc theo trace_id (vd: tr-880001)..." />
-          <button id="btn-refresh-logs" class="secondary">Tải lại Nhật ký</button>
-          <button id="btn-ingest-sample" class="success">Bơm 1 lô sự cố mẫu</button>
-        </div>
-        <div id="stream-notice" class="notice">Sẵn sàng tra cứu luồng nhật ký tập trung đã che mờ PII.</div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Thời gian</th>
-                <th>Dịch vụ</th>
-                <th>Mức độ</th>
-                <th>Mã mẫu</th>
-                <th>Trace ID</th>
-                <th>Nội dung đã ẩn PII</th>
-              </tr>
-            </thead>
-            <tbody id="logs-tbody">
-              <tr><td colspan="6">Đang tải dữ liệu...</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <section class="card">
-        <div class="card-header">
-          <h2>Thống kê Mẫu Nhật ký Chuẩn hóa (Templates)</h2>
-          <button id="btn-refresh-templates" class="secondary">Tải lại Mẫu</button>
-        </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Mã mẫu</th>
-                <th>Dịch vụ</th>
-                <th>Tần suất</th>
-                <th>Mẫu chuẩn hóa (Drain3)</th>
-              </tr>
-            </thead>
-            <tbody id="templates-tbody">
-              <tr><td colspan="4">Đang tải danh mục mẫu...</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-    </section>
-
-    <section id="tab-diagnostics" class="tab-panel hidden">
-      <div class="grid">
-        <section class="card">
-          <h2>1. Kiểm thử Che mờ Dữ liệu Nhạy cảm (Log Sanitizer)</h2>
-          <textarea id="raw-log" rows="3">PoolTimeoutException: failed acquiring DB connection for citizen_id=001200889911 (token=my_secret_key_99)</textarea>
-          <button id="btn-sanitize">Che mờ Dữ liệu Nhạy cảm</button>
-          <pre id="sanitize-out">Nhấn nút để kiểm tra kết quả làm sạch bản ghi nhật ký...</pre>
-        </section>
-
-        <section class="card">
-          <h2>2. Kiểm thử Khoanh vùng Dịch vụ Gây lỗi Gốc (RCA Engine)</h2>
-          <input id="anomalous-list" value="api-gateway, query-service, core-database" />
-          <button id="btn-rca">Khoanh vùng Dịch vụ Lỗi gốc</button>
-          <pre id="rca-out">Nhấn nút để suy luận dịch vụ gây lỗi gốc và phạm vi ảnh hưởng dây chuyền...</pre>
-        </section>
-
-        <section class="card">
-          <h2>3. Kiểm thử Chuẩn hóa &amp; Bóc tách Mẫu Nhật ký (Drain3)</h2>
-          <input id="parse-service" value="query-service" />
-          <textarea id="parse-log" rows="3">Record lookup id=001200012345 cache_hit=true latency_ms=24 trace_id=tr-850800</textarea>
-          <div class="btn-row">
-            <button id="btn-parse">Chuẩn hóa &amp; Bóc tách Mẫu</button>
-            <button id="btn-templates" class="secondary">Xem Danh mục Mẫu (RAM)</button>
-          </div>
-          <pre id="parse-out">Nhấn nút để chuẩn hóa cấu trúc và bóc tách mẫu nhật ký bằng Drain3...</pre>
-        </section>
       </div>
-    </section>
-  </main>
+
+      <div id="detail-tab-sop" class="subtab-panel hidden">
+        <h3 id="sop-title">Quy trình Xử lý Chuẩn (SOP)</h3>
+        <pre id="sop-content">Chưa có quy trình SOP được liên kết.</pre>
+      </div>
+    </div>
+  </aside>
 </body>
 </html>

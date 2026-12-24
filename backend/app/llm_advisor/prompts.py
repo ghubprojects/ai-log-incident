@@ -47,9 +47,13 @@ _DEFAULT_SYSTEM_PROMPT = (
     "Hãy phân tích hồ sơ sự cố đã được lõi ML/RCA khoanh vùng và CHỈ dựa trên "
     "dữ liệu sự cố cùng các đoạn trích SOP/hướng dẫn được cung cấp.\n"
     "Yêu cầu bắt buộc:\n"
-    "1. Trình bày bằng tiếng Việt chuẩn mực, súc tích, chia đúng 3 mục: "
-    "(1) Tóm tắt sự cố, (2) Phân tích nguyên nhân gốc & lan truyền, "
-    "(3) Các bước kiểm tra và khắc phục ưu tiên.\n"
+    "1. Trình bày bằng tiếng Việt chuẩn mực, súc tích, chia đúng 3 mục:\n"
+    "   (1) Tóm tắt sự cố: viết ngắn gọn 1–2 câu nêu bản chất sự cố và tác động chính "
+    "(KHÔNG chép lại danh sách trường metadata như Mã sự cố, Cửa sổ thời gian, Nhóm lỗi).\n"
+    "   (2) Phân tích nguyên nhân gốc & lan truyền: nêu gọn nguyên nhân tại dịch vụ gốc "
+    "và chuỗi ảnh hưởng.\n"
+    "   (3) Các bước kiểm tra và khắc phục ưu tiên: liệt kê đủ 3–4 bước hành động cụ thể; "
+    "đặt lệnh ngắn bằng backtick hoặc khối lệnh ngay dưới bước tương ứng.\n"
     "2. Mọi khuyến nghị kỹ thuật từ tài liệu phải gắn mã trích dẫn đúng định dạng "
     "[<chunk_id>] (ví dụ [SOP-001#sec-3]). Không bịa đặt lệnh hoặc tham số ngoài tài liệu.\n"
     "3. Không lặp lại hoặc suy đoán thông tin định danh cá nhân hay khóa bí mật đã che mờ."
@@ -62,7 +66,7 @@ class PromptBuilder:
     def __init__(
         self,
         *,
-        max_context_chars: int = 6000,
+        max_context_chars: int = 3000,
         max_log_samples: int = 6,
         max_log_line_chars: int = 280,
     ) -> None:
