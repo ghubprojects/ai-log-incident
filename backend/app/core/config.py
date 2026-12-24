@@ -31,6 +31,9 @@ class Settings(BaseSettings):
     service_topology_file: Path = PROJECT_ROOT / "config" / "service_topology.yaml"
     drain_state_file: Path = PROJECT_ROOT / "data" / "drain3_state.bin"
     anomaly_model_file: Path = PROJECT_ROOT / "models" / "anomaly_iforest.joblib"
+    error_classifier_model_file: Path = (
+        PROJECT_ROOT / "models" / "error_classifier_lgbm.joblib"
+    )
 
     model_config = SettingsConfigDict(
         env_file=str(PROJECT_ROOT / ".env"),
@@ -46,6 +49,7 @@ class Settings(BaseSettings):
         "service_topology_file",
         "drain_state_file",
         "anomaly_model_file",
+        "error_classifier_model_file",
         mode="after",
     )
     @classmethod
