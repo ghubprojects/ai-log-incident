@@ -16,9 +16,9 @@
 ## II. TIẾN ĐỘ THỰC HIỆN CHI TIẾT
 
 ### 1. Giai đoạn 1 (Tháng thứ 01 – Tháng thứ 02): Khảo sát hiện trạng, thiết kế kiến trúc và xây dựng phân hệ xử lý nhật ký hệ thống
-- [ ] Khảo sát đặc thù dữ liệu nhật ký của các hệ thống, các kịch bản sự cố lan truyền và thiết kế kiến trúc tổng thể, mô hình cơ sở dữ liệu.
-- [ ] Xây dựng phân hệ xử lý trung tâm đáp ứng yêu cầu thu thập, lọc ẩn thông tin nhạy cảm, chuẩn hóa cấu trúc và lưu trữ tập trung dữ liệu nhật ký.
-- [ ] Thiết lập môi trường thử nghiệm giả lập đa dịch vụ phục vụ kiểm thử kỹ thuật và hoàn thiện dự thảo phần tổng quan, cơ sở phương pháp của báo cáo (Chương 1, Chương 2).
+- [x] Khảo sát đặc thù dữ liệu nhật ký của các hệ thống, các kịch bản sự cố lan truyền và thiết kế kiến trúc tổng thể, mô hình cơ sở dữ liệu.
+- [x] Xây dựng phân hệ xử lý trung tâm đáp ứng yêu cầu thu thập, lọc ẩn thông tin nhạy cảm, chuẩn hóa cấu trúc và lưu trữ tập trung dữ liệu nhật ký.
+- [x] Thiết lập môi trường thử nghiệm giả lập đa dịch vụ phục vụ kiểm thử kỹ thuật và hoàn thiện dự thảo phần tổng quan, cơ sở phương pháp của báo cáo (Chương 1, Chương 2).
 
 ### 2. Giai đoạn 2 (Tháng thứ 03 – Tháng thứ 04): Xây dựng lõi phân tích học máy, cơ chế khoanh vùng sự cố và giao diện giám sát
 - [ ] Nghiên cứu, cài đặt các thuật toán học máy phát hiện bất thường, phân loại nhóm lỗi và phân tích mối tương quan giữa các sự kiện theo trình tự thời gian.

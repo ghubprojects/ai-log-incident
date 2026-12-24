@@ -57,13 +57,13 @@ ai-log-incident/
 │   │   └── api/                  # REST API & WebSocket phục vụ giao diện giám sát
 │   └── tests/                    # Bộ kiểm thử đơn vị cho Sanitizer, RCA Topology và API
 ├── simulator/                    # Bộ giả lập hệ thống đa dịch vụ & bơm kịch bản lỗi dây chuyền
-│   ├── scenarios.yaml            # Danh mục kịch bản sự cố giả lập
-│   └── generate_logs.py          # Công cụ sinh nhật ký bình thường và sự cố lan truyền
+│   ├── scenarios.yaml            # Danh mục 4 kịch bản sự cố lan truyền chuẩn hóa
+│   └── generate_logs.py          # Công cụ sinh nhật ký & đẩy trực tiếp qua --push-api (stdlib)
 ├── frontend/                     # Giao diện giám sát tập trung (100% nhúng tĩnh, không CDN ngoài)
 ├── knowledge_base/
-│   └── runbooks/                 # Kho quy trình xử lý sự cố chuẩn (SOP-001, SOP-002...)
+│   └── runbooks/                 # Kho quy trình xử lý sự cố chuẩn (SOP-001 .. SOP-004)
 ├── models/                       # Thư mục lưu trữ trọng số mô hình ML/ONNX/GGUF cục bộ
-└── docs/                         # Kế hoạch 6 tháng, Từ điển thuật ngữ & Báo cáo khoa học
+└── docs/                         # Kế hoạch 6 tháng, Từ điển thuật ngữ & Dự thảo Chương 1–2
 ```
 
 ---
@@ -85,8 +85,13 @@ pytest backend\tests
 ```
 
 ### 3. Chạy thử Bộ giả lập sinh nhật ký sự cố dây chuyền
+Hỗ trợ 5 kịch bản: `normal`, `db_pool_exhaustion`, `auth_keystore_error`, `redis_oom_eviction`, `query_upstream_timeout` (hoặc `all` để chạy tổng hợp):
 ```powershell
-python simulator\generate_logs.py --scenario db_pool_exhaustion --count 20
+# In nhật ký giả lập ra màn hình (không cần bật server)
+python simulator\generate_logs.py --scenario redis_oom_eviction --count 20
+
+# Bơm hàng loạt 200 bản ghi (5 kịch bản x 40) trực tiếp vào API thu thập tập trung
+python simulator\generate_logs.py --scenario all --count 40 --push-api http://localhost:8000/api/v1/logs/ingest
 ```
 
 ### 4. Khởi động dịch vụ Backend API & Giao diện Giám sát

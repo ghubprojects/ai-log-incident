@@ -17,3 +17,21 @@ scenarios:
       - api-gateway
     suspected_cause: "Lỗi nạp kho chứng thư số hoặc hết hạn khóa xác thực tại auth-service"
     runbook_id: "SOP-002"
+
+  redis_oom_eviction:
+    root_cause_service: redis-cache
+    error_category: RESOURCE_SATURATION
+    impacted_services:
+      - auth-service
+      - query-service
+      - api-gateway
+    suspected_cause: "Cạn kiệt bộ nhớ đệm Redis (maxmemory) gây loại bỏ khóa hàng loạt và trễ xác thực/tra cứu"
+    runbook_id: "SOP-003"
+
+  query_upstream_timeout:
+    root_cause_service: query-service
+    error_category: UPSTREAM_TIMEOUT
+    impacted_services:
+      - api-gateway
+    suspected_cause: "Nghẽn nhóm luồng xử lý (Worker Pool) và quá tải CPU cục bộ tại query-service"
+    runbook_id: "SOP-004"
