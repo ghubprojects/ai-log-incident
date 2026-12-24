@@ -14,8 +14,9 @@ ENV/
 .coverage
 htmlcov/
 
-# Offline Wheelhouse (gói cài đặt ngoại tuyến dung lượng lớn)
+# Offline Wheelhouse & Bundles (gói cài đặt ngoại tuyến dung lượng lớn)
 wheelhouse/
+offline_bundle/
 
 # Environment & Secrets
 .env

@@ -35,3 +35,10 @@ scenarios:
       - api-gateway
     suspected_cause: "Nghẽn nhóm luồng xử lý (Worker Pool) và quá tải CPU cục bộ tại query-service"
     runbook_id: "SOP-004"
+
+  network_partition_error:
+    root_cause_service: sync-worker
+    error_category: NETWORK_ERROR
+    impacted_services: []
+    suspected_cause: "Gián đoạn kết nối TCP hoặc phân giải DNS nội bộ từ sync-worker tới core-database"
+    runbook_id: "SOP-005"

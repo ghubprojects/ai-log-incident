@@ -34,6 +34,40 @@ services:
       timeout: 5s
       retries: 5
 
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: ailog-incident-backend:1.0.0
+    container_name: ailog_backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "${APP_PORT:-8000}:8000"
+    environment:
+      APP_ENV: ${APP_ENV:-production}
+      OFFLINE_MODE: "true"
+      POSTGRES_USER: ${POSTGRES_USER:-ailog_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ailog_local_dev_pwd}
+      POSTGRES_DB: ${POSTGRES_DB:-ailog_incident_db}
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      LLM_ENABLED: ${LLM_ENABLED:-true}
+      LLM_N_THREADS: ${LLM_N_THREADS:-4}
+      LLM_N_CTX: ${LLM_N_CTX:-2048}
+    volumes:
+      - ./models:/app/models:ro
+      - ./knowledge_base:/app/knowledge_base:ro
+      - backend_data:/app/data
+    mem_limit: 1536m
+
 volumes:
   postgres_data:
   redis_data:
+  backend_data:

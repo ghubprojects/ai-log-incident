@@ -28,6 +28,7 @@ SCENARIOS: tuple[str, ...] = (
     "auth_keystore_error",
     "redis_oom_eviction",
     "query_upstream_timeout",
+    "network_partition_error",
 )
 
 NORMAL_TEMPLATES: list[tuple[str, str, str]] = [
@@ -178,6 +179,27 @@ def generate_log_records(scenario: str, count: int, seed: int = 42) -> list[dict
                         f"duration_ms={rng.randint(5001, 5250)} trace_id={trace_id}"
                     ),
                 )
+        elif scenario == "network_partition_error" and idx >= incident_start:
+            phase = (idx - incident_start) % 2
+            if phase == 0:
+                svc, lvl, msg = (
+                    "sync-worker",
+                    "ERROR",
+                    (
+                        "ConnectionRefusedError: connection refused while dialing "
+                        f"core-database:5432 socket timeout trace_id={trace_id}"
+                    ),
+                )
+            else:
+                svc, lvl, msg = (
+                    "sync-worker",
+                    "ERROR",
+                    (
+                        "BrokenPipeError: connection reset by peer dns lookup failed "
+                        f"network unreachable batch_id=BATCH_{rng.randint(10, 63)} "
+                        f"trace_id={trace_id}"
+                    ),
+                )
         else:
             svc, lvl, tpl = rng.choice(NORMAL_TEMPLATES)
             msg = tpl.format(
@@ -204,7 +226,7 @@ def generate_log_records(scenario: str, count: int, seed: int = 42) -> list[dict
 
 
 def generate_all_scenarios(count_per_scenario: int, seed: int = 42) -> list[dict[str, str]]:
-    """Sinh dữ liệu tổng hợp qua toàn bộ 5 kịch bản bình thường và sự cố lan truyền."""
+    """Sinh dữ liệu tổng hợp qua toàn bộ 6 kịch bản bình thường và sự cố lan truyền."""
     combined: list[dict[str, str]] = []
     for offset, scenario in enumerate(SCENARIOS):
         combined.extend(

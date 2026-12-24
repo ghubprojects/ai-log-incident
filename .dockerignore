@@ -1,0 +1,16 @@
+.git
+.venv
+.pytest_cache
+.ruff_cache
+.mypy_cache
+**/__pycache__
+*.py[cod]
+dist
+offline_bundle
+wheelhouse
+.env
+data/*.db
+data/*.sqlite3
+data/*.bin
+logs/*.log
+!models/.gitkeep

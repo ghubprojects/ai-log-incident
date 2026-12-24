@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
 from pathlib import Path
 from typing import Any
@@ -11,17 +10,7 @@ import yaml
 
 from app.ingestion import LogIngestionPipeline
 from app.rca_engine.topology import ServiceDependencyGraph
-
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
-
-
-def _load_simulator_module():
-    script_path = PROJECT_ROOT / "simulator" / "generate_logs.py"
-    spec = importlib.util.spec_from_file_location("simulator_generate_logs", script_path)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+from tests.conftest import PROJECT_ROOT, load_simulator_module
 
 
 class _FakeHttpResponse:
@@ -38,15 +27,15 @@ class _FakeHttpResponse:
         return self._raw
 
 
-def test_all_five_scenarios_cluster_cleanly_without_pii_leak() -> None:
-    sim = _load_simulator_module()
+def test_all_six_scenarios_cluster_cleanly_without_pii_leak() -> None:
+    sim = load_simulator_module()
     records = sim.generate_all_scenarios(count_per_scenario=40, seed=42)
-    assert len(records) == 200
+    assert len(records) == 240
 
     pipeline = LogIngestionPipeline()
     processed = pipeline.process_batch(records)
-    assert len(processed) == 200
-    assert pipeline.template_miner.template_count == 17
+    assert len(processed) == 240
+    assert pipeline.template_miner.template_count == 19
 
     patterns = [tpl.template_pattern for tpl in pipeline.list_templates()]
     joined_patterns = "\n".join(patterns)
@@ -65,12 +54,14 @@ def test_all_five_scenarios_cluster_cleanly_without_pii_leak() -> None:
         "CacheFallbackWarning:",
         "SlowUpstreamWarning:",
         "WorkerPoolStarvedError:",
+        "ConnectionRefusedError:",
+        "BrokenPipeError:",
     ):
         assert signature in joined_patterns
 
 
 def test_push_records_to_api_batches_and_aggregates_stats() -> None:
-    sim = _load_simulator_module()
+    sim = load_simulator_module()
     records = sim.generate_log_records(scenario="redis_oom_eviction", count=12, seed=7)
     captured_batches: list[list[dict[str, str]]] = []
 
@@ -107,7 +98,7 @@ def test_push_records_to_api_batches_and_aggregates_stats() -> None:
 
 
 def test_write_jsonl_roundtrip(tmp_path: Path) -> None:
-    sim = _load_simulator_module()
+    sim = load_simulator_module()
     records = sim.generate_log_records(scenario="query_upstream_timeout", count=10, seed=9)
     out_file = tmp_path / "exports" / "sample.jsonl"
 
@@ -131,7 +122,7 @@ def test_scenarios_yaml_matches_topology_and_runbooks() -> None:
     with scenarios_path.open("r", encoding="utf-8") as fp:
         scenarios_data = yaml.safe_load(fp)["scenarios"]
 
-    assert len(scenarios_data) == 4
+    assert len(scenarios_data) == 5
     for name, info in scenarios_data.items():
         root = info["root_cause_service"]
         impacted = info["impacted_services"]

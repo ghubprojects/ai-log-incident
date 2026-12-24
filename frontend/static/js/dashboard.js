@@ -909,6 +909,22 @@ function buildScenarioDemoRecords(scenario) {
         raw_message: `HTTP 504 Gateway Timeout upstream=query-service duration_ms=5190 trace_id=${traceId}`,
       },
     ],
+    network_partition_error: [
+      {
+        timestamp: nowIso,
+        service: 'sync-worker',
+        level: 'ERROR',
+        trace_id: traceId,
+        raw_message: `ConnectionRefusedError: connection refused while dialing core-database:5432 socket timeout trace_id=${traceId}`,
+      },
+      {
+        timestamp: nowIso,
+        service: 'sync-worker',
+        level: 'ERROR',
+        trace_id: traceId,
+        raw_message: `BrokenPipeError: connection reset by peer dns lookup failed network unreachable batch_id=BATCH_14 trace_id=${traceId}`,
+      },
+    ],
   };
 
   return [...baseline, ...(scenarioMap[scenario] || scenarioMap.db_pool_exhaustion)];
