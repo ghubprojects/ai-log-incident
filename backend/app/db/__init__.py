@@ -1,8 +1,14 @@
 """Tầng Cơ sở dữ liệu (PostgreSQL / SQLAlchemy ORM / Repository)."""
 
 from app.db.base import Base
-from app.db.models import IncidentModel, LogRecordModel, LogTemplateModel, ServiceModel
-from app.db.repository import LogRepository, ServiceRepository
+from app.db.models import (
+    AnomalyEventModel,
+    IncidentModel,
+    LogRecordModel,
+    LogTemplateModel,
+    ServiceModel,
+)
+from app.db.repository import AnomalyRepository, LogRepository, ServiceRepository
 from app.db.session import (
     check_database_health,
     create_db_engine,
@@ -14,6 +20,8 @@ from app.db.session import (
 )
 
 __all__ = [
+    "AnomalyEventModel",
+    "AnomalyRepository",
     "Base",
     "IncidentModel",
     "LogRecordModel",

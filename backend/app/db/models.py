@@ -1,11 +1,11 @@
-"""Định nghĩa 4 bảng cốt lõi lưu trữ dịch vụ, mẫu log, nhật ký đã ẩn PII và hồ sơ sự cố."""
+"""Định nghĩa 5 bảng cốt lõi lưu trữ dịch vụ, mẫu log, nhật ký, bất thường và sự cố."""
 
 from __future__ import annotations
 
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import DateTime, Float, ForeignKey, Index, Integer, String, Text
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import BIGINT_PK, JSON_COMPAT, Base, utc_now
@@ -109,4 +109,38 @@ class IncidentModel(Base):
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now
+    )
+
+
+class AnomalyEventModel(Base):
+    """Sự kiện bất thường theo cửa sổ thời gian của từng dịch vụ."""
+
+    __tablename__ = "anomaly_events"
+    __table_args__ = (
+        Index("ix_anomaly_events_service_window", "service", "window_start"),
+    )
+
+    id: Mapped[int] = mapped_column(BIGINT_PK, primary_key=True, autoincrement=True)
+    service: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
+    window_start: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, index=True
+    )
+    window_end: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    anomaly_score: Mapped[float] = mapped_column(Float, nullable=False)
+    is_anomaly: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, index=True
+    )
+    detector_mode: Mapped[str] = mapped_column(String(32), nullable=False, default="hybrid")
+    reasons: Mapped[list[str]] = mapped_column(JSON_COMPAT, nullable=False, default=list)
+    features: Mapped[dict[str, Any]] = mapped_column(
+        JSON_COMPAT, nullable=False, default=dict
+    )
+    incident_id: Mapped[str | None] = mapped_column(
+        String(32),
+        ForeignKey("incidents.incident_id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    detected_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
     )

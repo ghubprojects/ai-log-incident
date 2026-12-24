@@ -5,13 +5,17 @@ from __future__ import annotations
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import yaml
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.db.models import LogRecordModel, LogTemplateModel, ServiceModel
+from app.db.models import AnomalyEventModel, LogRecordModel, LogTemplateModel, ServiceModel
 from app.ingestion.pipeline import ProcessedLogRecord
+
+if TYPE_CHECKING:
+    from app.ml_engine.anomaly_detector import AnomalyEvent
 
 
 def _as_utc(value: datetime) -> datetime:
@@ -185,5 +189,71 @@ class LogRepository:
         stmt = stmt.order_by(
             LogTemplateModel.occurrence_count.desc(),
             LogTemplateModel.template_id.asc(),
+        ).limit(capped_limit)
+        return list(session.scalars(stmt).all())
+
+
+class AnomalyRepository:
+    """Thao tác lưu trữ và truy vấn sự kiện bất thường trong bảng `anomaly_events`."""
+
+    def save_events(
+        self,
+        session: Session,
+        events: Sequence[AnomalyEvent],
+        *,
+        only_anomalies: bool = True,
+        incident_id: str | None = None,
+    ) -> list[AnomalyEventModel]:
+        """Lưu danh sách AnomalyEvent xuống CSDL."""
+        selected = [ev for ev in events if ev.is_anomaly] if only_anomalies else list(events)
+        if not selected:
+            return []
+
+        rows = [
+            AnomalyEventModel(
+                service=ev.service,
+                window_start=ev.window_start,
+                window_end=ev.window_end,
+                anomaly_score=ev.anomaly_score,
+                is_anomaly=ev.is_anomaly,
+                detector_mode=ev.detector_mode,
+                reasons=list(ev.reasons),
+                features=ev.features.to_dict(),
+                incident_id=incident_id,
+            )
+            for ev in selected
+        ]
+        session.add_all(rows)
+        session.flush()
+        return rows
+
+    def query_events(
+        self,
+        session: Session,
+        *,
+        service: str | None = None,
+        only_anomalies: bool = True,
+        start_time: datetime | None = None,
+        end_time: datetime | None = None,
+        incident_id: str | None = None,
+        limit: int = 100,
+    ) -> list[AnomalyEventModel]:
+        """Truy vấn các sự kiện bất thường theo dịch vụ, khoảng thời gian hoặc mã sự cố."""
+        capped_limit = max(1, min(limit, 1000))
+        stmt = select(AnomalyEventModel)
+        if service:
+            stmt = stmt.where(AnomalyEventModel.service == service.strip())
+        if only_anomalies:
+            stmt = stmt.where(AnomalyEventModel.is_anomaly.is_(True))
+        if start_time is not None:
+            stmt = stmt.where(AnomalyEventModel.window_start >= start_time)
+        if end_time is not None:
+            stmt = stmt.where(AnomalyEventModel.window_start <= end_time)
+        if incident_id:
+            stmt = stmt.where(AnomalyEventModel.incident_id == incident_id.strip())
+
+        stmt = stmt.order_by(
+            AnomalyEventModel.window_start.desc(),
+            AnomalyEventModel.id.desc(),
         ).limit(capped_limit)
         return list(session.scalars(stmt).all())

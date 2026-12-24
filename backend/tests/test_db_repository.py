@@ -42,12 +42,19 @@ def _make_alembic_config(db_path: Path) -> Config:
 def test_alembic_upgrade_downgrade_roundtrip(tmp_path: Path) -> None:
     db_path = tmp_path / "test_ailog_migration.db"
     cfg = _make_alembic_config(db_path)
+    expected_tables = {
+        "services",
+        "log_templates",
+        "log_records",
+        "incidents",
+        "anomaly_events",
+    }
 
     command.upgrade(cfg, "head")
     engine = create_db_engine(f"sqlite:///{db_path}")
     try:
         tables = set(inspect(engine).get_table_names())
-        assert {"services", "log_templates", "log_records", "incidents"}.issubset(tables)
+        assert expected_tables.issubset(tables)
     finally:
         engine.dispose()
 
@@ -55,9 +62,7 @@ def test_alembic_upgrade_downgrade_roundtrip(tmp_path: Path) -> None:
     engine = create_db_engine(f"sqlite:///{db_path}")
     try:
         tables_after_down = set(inspect(engine).get_table_names())
-        assert not (
-            {"services", "log_templates", "log_records", "incidents"} & tables_after_down
-        )
+        assert not (expected_tables & tables_after_down)
     finally:
         engine.dispose()
 
@@ -65,7 +70,7 @@ def test_alembic_upgrade_downgrade_roundtrip(tmp_path: Path) -> None:
     engine = create_db_engine(f"sqlite:///{db_path}")
     try:
         tables_reup = set(inspect(engine).get_table_names())
-        assert {"services", "log_templates", "log_records", "incidents"}.issubset(tables_reup)
+        assert expected_tables.issubset(tables_reup)
     finally:
         engine.dispose()
 

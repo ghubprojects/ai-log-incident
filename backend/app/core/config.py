@@ -30,6 +30,7 @@ class Settings(BaseSettings):
     frontend_dir: Path = PROJECT_ROOT / "frontend"
     service_topology_file: Path = PROJECT_ROOT / "config" / "service_topology.yaml"
     drain_state_file: Path = PROJECT_ROOT / "data" / "drain3_state.bin"
+    anomaly_model_file: Path = PROJECT_ROOT / "models" / "anomaly_iforest.joblib"
 
     model_config = SettingsConfigDict(
         env_file=str(PROJECT_ROOT / ".env"),
@@ -44,6 +45,7 @@ class Settings(BaseSettings):
         "frontend_dir",
         "service_topology_file",
         "drain_state_file",
+        "anomaly_model_file",
         mode="after",
     )
     @classmethod
