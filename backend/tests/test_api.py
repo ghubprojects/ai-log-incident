@@ -126,3 +126,23 @@ def test_storage_health_endpoint(monkeypatch) -> None:
         "redis_connected": True,
         "redis_detail": "ok",
     }
+
+
+def test_dashboard_and_static_assets_served_offline() -> None:
+    index_res = client.get("/")
+    assert index_res.status_code == 200
+    assert "/static/css/dashboard.css" in index_res.text
+    assert "/static/js/dashboard.js" in index_res.text
+    assert "http://" not in index_res.text
+    assert "https://" not in index_res.text
+
+    css_res = client.get("/static/css/dashboard.css")
+    assert css_res.status_code == 200
+    assert "http://" not in css_res.text
+    assert "https://" not in css_res.text
+
+    js_res = client.get("/static/js/dashboard.js")
+    assert js_res.status_code == 200
+    assert "http://" not in js_res.text
+    assert "https://" not in js_res.text
+    assert "innerHTML" not in js_res.text
