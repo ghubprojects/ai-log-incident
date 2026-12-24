@@ -44,26 +44,31 @@ ai-log-incident/
 ├── config/
 │   └── service_topology.yaml     # Sơ đồ phụ thuộc dịch vụ chuẩn (Single Source of Truth)
 ├── backend/                      # Phân hệ máy chủ xử lý trung tâm & Lõi AI/ML (FastAPI)
+│   ├── alembic.ini               # Cấu hình Alembic quản lý lược đồ cơ sở dữ liệu
 │   ├── requirements.txt          # Thư viện vận hành chính thức (Runtime)
 │   ├── requirements-dev.txt      # Thư viện kiểm thử & kiểm tra chất lượng mã (Dev/Test)
+│   ├── migrations/               # Các bản migration schema PostgreSQL (0001, 0002)
+│   ├── scripts/                  # Công cụ huấn luyện & đánh giá mô hình ML nội bộ
 │   ├── app/
 │   │   ├── core/                 # Cấu hình trung tâm & chuẩn hóa đường dẫn nội bộ
+│   │   ├── db/                   # SQLAlchemy ORM 5 bảng & Repository
+│   │   ├── cache/                # Bộ đếm cửa sổ trượt thời gian thực trên Redis
 │   │   ├── schemas/              # Lược đồ dữ liệu Pydantic theo Ubiquitous Language
 │   │   ├── services/             # Tầng điều phối nghiệp vụ (API <-> Engine)
 │   │   ├── ingestion/            # Thu thập, che mờ PII/Secret, bóc tách mẫu log (Drain3)
 │   │   ├── ml_engine/            # Phát hiện bất thường, phân loại lỗi, tương quan sự kiện
-│   │   ├── rca_engine/           # Đồ thị phụ thuộc NetworkX & Khoanh vùng dịch vụ lỗi gốc
+│   │   ├── rca_engine/           # Đồ thị NetworkX đa tín hiệu & đối sánh quy trình SOP
 │   │   ├── llm_advisor/          # [Giai đoạn 3] Local LLM (GGUF) & tra cứu quy trình SOP
-│   │   └── api/                  # REST API & WebSocket phục vụ giao diện giám sát
-│   └── tests/                    # Bộ kiểm thử đơn vị cho Sanitizer, RCA Topology và API
+│   │   └── api/                  # REST API phục vụ thu thập, phân tích sự cố & sơ đồ
+│   └── tests/                    # Bộ kiểm thử đơn vị và tích hợp (49 tests)
 ├── simulator/                    # Bộ giả lập hệ thống đa dịch vụ & bơm kịch bản lỗi dây chuyền
 │   ├── scenarios.yaml            # Danh mục 4 kịch bản sự cố lan truyền chuẩn hóa
 │   └── generate_logs.py          # Công cụ sinh nhật ký & đẩy trực tiếp qua --push-api (stdlib)
-├── frontend/                     # Giao diện giám sát tập trung (100% nhúng tĩnh, không CDN ngoài)
+├── frontend/                     # Giao diện giám sát 3 Tab & Sơ đồ SVG (100% nhúng tĩnh)
 ├── knowledge_base/
 │   └── runbooks/                 # Kho quy trình xử lý sự cố chuẩn (SOP-001 .. SOP-004)
 ├── models/                       # Thư mục lưu trữ trọng số mô hình ML/ONNX/GGUF cục bộ
-└── docs/                         # Kế hoạch 6 tháng, Từ điển thuật ngữ & Dự thảo Chương 1–2
+└── docs/                         # Kế hoạch 6 tháng, Từ điển thuật ngữ & Dự thảo Chương 1–4
 ```
 
 ---
@@ -106,3 +111,9 @@ Copy-Item .env.example .env
 docker compose up -d
 alembic -c backend\alembic.ini upgrade head
 ```
+
+### 6. Huấn luyện & Đánh giá Mô hình ML Nội bộ (100% Offline)
+```powershell
+python backend\scripts\train_ml_models.py
+```
+Lệnh trên tạo 2 tệp trọng số cục bộ trong `models/` (`anomaly_iforest.joblib` và `error_classifier_lgbm.joblib`) và in báo cáo chỉ số thực nghiệm (`F1`, `Macro F1`, `Top-1 RCA Accuracy`, `Throughput EPS`).

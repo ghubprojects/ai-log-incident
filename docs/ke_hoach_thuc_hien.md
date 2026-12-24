@@ -21,9 +21,9 @@
 - [x] Thiết lập môi trường thử nghiệm giả lập đa dịch vụ phục vụ kiểm thử kỹ thuật và hoàn thiện dự thảo phần tổng quan, cơ sở phương pháp của báo cáo (Chương 1, Chương 2).
 
 ### 2. Giai đoạn 2 (Tháng thứ 03 – Tháng thứ 04): Xây dựng lõi phân tích học máy, cơ chế khoanh vùng sự cố và giao diện giám sát
-- [ ] Nghiên cứu, cài đặt các thuật toán học máy phát hiện bất thường, phân loại nhóm lỗi và phân tích mối tương quan giữa các sự kiện theo trình tự thời gian.
-- [ ] Xây dựng cơ chế khoanh vùng dịch vụ có khả năng phát sinh lỗi gốc, xác định các dịch vụ liên quan và suy luận nguyên nhân gây sự cố.
-- [ ] Phát triển giao diện theo dõi trực quan, cảnh báo sớm, hiển thị kết quả phân tích sự cố và hoàn thiện dự thảo phần phân tích, thiết kế, xây dựng hệ thống của báo cáo (Chương 3, Chương 4).
+- [x] Nghiên cứu, cài đặt các thuật toán học máy phát hiện bất thường, phân loại nhóm lỗi và phân tích mối tương quan giữa các sự kiện theo trình tự thời gian.
+- [x] Xây dựng cơ chế khoanh vùng dịch vụ có khả năng phát sinh lỗi gốc, xác định các dịch vụ liên quan và suy luận nguyên nhân gây sự cố.
+- [x] Phát triển giao diện theo dõi trực quan, cảnh báo sớm, hiển thị kết quả phân tích sự cố và hoàn thiện dự thảo phần phân tích, thiết kế, xây dựng hệ thống của báo cáo (Chương 3, Chương 4).
 
 ### 3. Giai đoạn 3 (Tháng thứ 05 – Tháng thứ 06): Nghiên cứu tích hợp mô hình ngôn ngữ nội bộ, tổ chức thực nghiệm và hoàn thiện hồ sơ đánh giá
 - [ ] Nghiên cứu tích hợp mô hình ngôn ngữ lớn vận hành độc lập trong mạng nội bộ kết hợp tài liệu kỹ thuật để giải thích nhật ký lỗi và đề xuất quy trình khắc phục.
