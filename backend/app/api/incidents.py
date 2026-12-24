@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app.api.errors import raise_db_http_error
 from app.db import get_db_session
 from app.schemas import (
     AnalysisRunRequest,
@@ -19,9 +21,8 @@ from app.schemas import (
 )
 from app.services.incident_service import IncidentAnalysisService, get_incident_service
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1", tags=["incidents"])
-
-_DB_UNAVAILABLE_DETAIL = "Cơ sở dữ liệu hiện không khả dụng. Vui lòng kiểm tra PostgreSQL."
 
 
 @router.post("/analysis/run", response_model=AnalysisRunResponse)
@@ -35,10 +36,7 @@ def run_incident_analysis(
         return incident_service.run_analysis(session, request)
     except SQLAlchemyError as exc:
         session.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=_DB_UNAVAILABLE_DETAIL,
-        ) from exc
+        raise_db_http_error(logger, exc, "chạy phân tích sự cố")
 
 
 @router.get("/incidents", response_model=list[IncidentSummaryOut])
@@ -61,10 +59,7 @@ def list_incidents(
             offset=offset,
         )
     except SQLAlchemyError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=_DB_UNAVAILABLE_DETAIL,
-        ) from exc
+        raise_db_http_error(logger, exc, "liệt kê hồ sơ sự cố")
 
 
 @router.get("/incidents/{incident_id}", response_model=IncidentDetailOut)
@@ -76,10 +71,7 @@ def get_incident_detail(
     try:
         detail = incident_service.get_incident_detail(session, incident_id)
     except SQLAlchemyError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=_DB_UNAVAILABLE_DETAIL,
-        ) from exc
+        raise_db_http_error(logger, exc, f"xem chi tiết sự cố {incident_id}")
     if detail is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -99,10 +91,7 @@ def update_incident_status(
         updated = incident_service.update_incident_status(session, incident_id, payload.status)
     except SQLAlchemyError as exc:
         session.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=_DB_UNAVAILABLE_DETAIL,
-        ) from exc
+        raise_db_http_error(logger, exc, f"cập nhật trạng thái sự cố {incident_id}")
     if updated is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

@@ -314,10 +314,28 @@ function renderTopologySvg(topology, incident) {
   }
 }
 
+async function updateOpenIncidentsKpi() {
+  const kpiOpen = document.getElementById('kpi-open-incidents');
+  if (!kpiOpen) return;
+  try {
+    const [openRes, invRes] = await Promise.all([
+      fetch('/api/v1/incidents?status=OPEN&limit=500'),
+      fetch('/api/v1/incidents?status=INVESTIGATING&limit=500'),
+    ]);
+    if (!openRes.ok || !invRes.ok) return;
+    const [openData, invData] = await Promise.all([openRes.json(), invRes.json()]);
+    const totalActive =
+      (Array.isArray(openData) ? openData.length : 0) +
+      (Array.isArray(invData) ? invData.length : 0);
+    kpiOpen.textContent = String(totalActive);
+  } catch (_err) {
+    // Giữ nguyên giá trị KPI nếu API tạm thời chưa sẵn sàng
+  }
+}
+
 async function loadIncidents() {
   const tbody = document.getElementById('incidents-tbody');
   const statusFilter = document.getElementById('filter-incident-status').value;
-  const kpiOpen = document.getElementById('kpi-open-incidents');
   const params = new URLSearchParams({ limit: '50' });
   if (statusFilter) params.set('status', statusFilter);
 
@@ -331,8 +349,7 @@ async function loadIncidents() {
     }
 
     state.incidents = Array.isArray(data) ? data : [];
-    const activeCount = state.incidents.filter((item) => item.status !== 'RESOLVED').length;
-    kpiOpen.textContent = String(activeCount);
+    await updateOpenIncidentsKpi();
 
     if (!state.incidents.length) {
       state.selectedIncidentId = null;
@@ -780,7 +797,7 @@ async function loadStoredLogs() {
       return;
     }
     const items = data.items || [];
-    kpiLogs.textContent = String(items.length);
+    kpiLogs.textContent = String(data.total_count ?? items.length);
     if (!items.length) {
       renderEmptyRow(tbody, 6, 'Chưa có bản ghi nhật ký phù hợp bộ lọc.');
       return;

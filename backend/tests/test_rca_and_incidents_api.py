@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import importlib.util
 from collections.abc import Iterator
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any
 
 import pytest
 from alembic import command
@@ -42,84 +40,9 @@ from app.rca_engine import (
 )
 from app.services.incident_service import IncidentAnalysisService, get_incident_service
 from app.services.log_service import LogIngestionService, get_log_service
+from tests.conftest import PROJECT_ROOT, InMemoryRedis, load_simulator_generator
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
 client = TestClient(app)
-
-
-class _InMemoryPipeline:
-    def __init__(self, store: _InMemoryRedis) -> None:
-        self._store = store
-        self._ops: list[tuple[str, tuple[Any, ...]]] = []
-
-    def hincrby(self, key: str, field: str, amount: int = 1) -> _InMemoryPipeline:
-        self._ops.append(("hincrby", (key, field, amount)))
-        return self
-
-    def sadd(self, key: str, member: str) -> _InMemoryPipeline:
-        self._ops.append(("sadd", (key, member)))
-        return self
-
-    def expire(self, key: str, ttl: int) -> _InMemoryPipeline:
-        self._ops.append(("expire", (key, ttl)))
-        return self
-
-    def hgetall(self, key: str) -> _InMemoryPipeline:
-        self._ops.append(("hgetall", (key,)))
-        return self
-
-    def smembers(self, key: str) -> _InMemoryPipeline:
-        self._ops.append(("smembers", (key,)))
-        return self
-
-    def execute(self) -> list[Any]:
-        results = [getattr(self._store, name)(*args) for name, args in self._ops]
-        self._ops.clear()
-        return results
-
-
-class _InMemoryRedis:
-    def __init__(self) -> None:
-        self.hashes: dict[str, dict[str, str]] = {}
-        self.sets: dict[str, set[str]] = {}
-        self.ttls: dict[str, int] = {}
-
-    def pipeline(self) -> _InMemoryPipeline:
-        return _InMemoryPipeline(self)
-
-    def hincrby(self, key: str, field: str, amount: int = 1) -> int:
-        bucket = self.hashes.setdefault(key, {})
-        val = int(bucket.get(field, "0")) + amount
-        bucket[field] = str(val)
-        return val
-
-    def sadd(self, key: str, member: str) -> int:
-        bucket = self.sets.setdefault(key, set())
-        before = len(bucket)
-        bucket.add(member)
-        return len(bucket) - before
-
-    def expire(self, key: str, ttl: int) -> bool:
-        self.ttls[key] = ttl
-        return True
-
-    def hgetall(self, key: str) -> dict[str, str]:
-        return dict(self.hashes.get(key, {}))
-
-    def smembers(self, key: str) -> set[str]:
-        return set(self.sets.get(key, set()))
-
-    def ping(self) -> bool:
-        return True
-
-
-def _load_simulator_generator():
-    script_path = PROJECT_ROOT / "simulator" / "generate_logs.py"
-    spec = importlib.util.spec_from_file_location("simulator_generate_logs", script_path)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module.generate_log_records
 
 
 def _setup_test_environment(tmp_path: Path):
@@ -144,7 +67,7 @@ def _setup_test_environment(tmp_path: Path):
             template_miner=LogTemplateMiner(state_file=tmp_path / "drain3_state.bin")
         ),
         log_repository=LogRepository(),
-        window_store=SlidingWindowStore(redis_client=_InMemoryRedis()),
+        window_store=SlidingWindowStore(redis_client=InMemoryRedis()),
     )
     incident_service = IncidentAnalysisService(
         log_repository=LogRepository(),
@@ -271,7 +194,7 @@ def test_end_to_end_ingest_and_analysis_across_all_four_scenarios(
     expected_sop: str,
 ) -> None:
     engine, factory, log_service, incident_service = _setup_test_environment(tmp_path)
-    generate_log_records = _load_simulator_generator()
+    generate_log_records = load_simulator_generator()
 
     def _override_session() -> Iterator[Session]:
         session = factory()
@@ -309,7 +232,7 @@ def test_incident_deduplication_detail_status_transition_and_topology_api(
     tmp_path: Path,
 ) -> None:
     engine, factory, log_service, incident_service = _setup_test_environment(tmp_path)
-    generate_log_records = _load_simulator_generator()
+    generate_log_records = load_simulator_generator()
 
     def _override_session() -> Iterator[Session]:
         session = factory()
@@ -375,3 +298,12 @@ def test_incident_deduplication_detail_status_transition_and_topology_api(
     finally:
         app.dependency_overrides.clear()
         engine.dispose()
+
+
+def test_runbook_catalog_returns_none_for_unknown_error_category() -> None:
+    catalog = RunbookCatalog(PROJECT_ROOT / "knowledge_base" / "runbooks")
+    matched = catalog.match(
+        error_category=ErrorCategory.UNKNOWN.value,
+        root_cause_service="core-database",
+    )
+    assert matched is None

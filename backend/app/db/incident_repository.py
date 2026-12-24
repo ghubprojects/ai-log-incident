@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.db.models import IncidentModel
@@ -117,25 +118,34 @@ class IncidentRepository:
             session.flush()
             return existing, False
 
-        incident_id = self.generate_incident_id(session, window_start)
-        row = IncidentModel(
-            incident_id=incident_id,
-            title=analysis.title,
-            status="OPEN",
-            severity=analysis.severity,
-            error_category=analysis.error_category,
-            root_cause_service=analysis.root_cause_service,
-            impacted_services=list(analysis.impacted_services),
-            blast_radius=list(analysis.blast_radius),
-            suspected_cause=analysis.suspected_cause,
-            runbook_id=analysis.runbook_id,
-            anomaly_score=round(float(anomaly_score), 4),
-            window_start=window_start,
-            window_end=window_end,
-        )
-        session.add(row)
-        session.flush()
-        return row, True
+        last_exc: IntegrityError | None = None
+        for _ in range(5):
+            incident_id = self.generate_incident_id(session, window_start)
+            row = IncidentModel(
+                incident_id=incident_id,
+                title=analysis.title,
+                status="OPEN",
+                severity=analysis.severity,
+                error_category=analysis.error_category,
+                root_cause_service=analysis.root_cause_service,
+                impacted_services=list(analysis.impacted_services),
+                blast_radius=list(analysis.blast_radius),
+                suspected_cause=analysis.suspected_cause,
+                runbook_id=analysis.runbook_id,
+                anomaly_score=round(float(anomaly_score), 4),
+                window_start=window_start,
+                window_end=window_end,
+            )
+            try:
+                with session.begin_nested():
+                    session.add(row)
+                    session.flush()
+                return row, True
+            except IntegrityError as exc:
+                last_exc = exc
+
+        assert last_exc is not None
+        raise last_exc
 
     def list_incidents(
         self,

@@ -48,3 +48,31 @@ def test_preserve_closing_parenthesis_and_uuid_trace_id() -> None:
         "trace=550e8400-e29b-41d4-a716-446655440000 id=<MASKED_ID_12>"
     )
     assert res.masked_count == 2
+
+
+def test_mask_basic_auth_and_uri_passwords_idempotently() -> None:
+    basic_raw = "Authorization: Basic dXNlcjpwYXNz Proxy-Authorization: Basic YWJjOjEyMw=="
+    basic_res = default_sanitizer.sanitize(basic_raw)
+    assert "dXNlcjpwYXNz" not in basic_res.sanitized_message
+    assert "YWJjOjEyMw==" not in basic_res.sanitized_message
+    assert basic_res.sanitized_message == (
+        "Authorization: Basic <MASKED_BASIC_AUTH> Proxy-Authorization: Basic <MASKED_BASIC_AUTH>"
+    )
+    assert basic_res.masked_count == 2
+    assert default_sanitizer.sanitize(basic_res.sanitized_message).masked_count == 0
+
+    uri_raw = (
+        "Connect jdbc:postgresql://ailog_admin:SuperSecret@localhost:5432/db "
+        "and redis://:redisPass99@redis:6379/0 "
+        "via https://internal.local:8443/api?user=ops@c06.vn"
+    )
+    uri_res = default_sanitizer.sanitize(uri_raw)
+    assert "SuperSecret" not in uri_res.sanitized_message
+    assert "redisPass99" not in uri_res.sanitized_message
+    assert "jdbc:postgresql://ailog_admin:<MASKED_SECRET>@localhost:5432/db" in (
+        uri_res.sanitized_message
+    )
+    assert "redis://:<MASKED_SECRET>@redis:6379/0" in uri_res.sanitized_message
+    assert "https://internal.local:8443/api?user=ops@c06.vn" in uri_res.sanitized_message
+    assert uri_res.masked_count == 2
+    assert default_sanitizer.sanitize(uri_res.sanitized_message).masked_count == 0

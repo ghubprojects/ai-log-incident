@@ -8,7 +8,7 @@ from typing import Any
 from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.db.base import BIGINT_PK, JSON_COMPAT, Base, utc_now
+from app.db.base import BIGINT_PK, JSON_COMPAT, Base, vn_now
 
 
 class ServiceModel(Base):
@@ -20,10 +20,10 @@ class ServiceModel(Base):
     tier: Mapped[str] = mapped_column(String(50), nullable=False, default="application")
     description: Mapped[str] = mapped_column(Text, nullable=False, default="")
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, default=utc_now
+        DateTime(timezone=True), nullable=False, default=vn_now
     )
     updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now
+        DateTime(timezone=True), nullable=False, default=vn_now, onupdate=vn_now
     )
 
 
@@ -38,10 +38,10 @@ class LogTemplateModel(Base):
     sample_message: Mapped[str] = mapped_column(Text, nullable=False, default="")
     occurrence_count: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     first_seen_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, default=utc_now
+        DateTime(timezone=True), nullable=False, default=vn_now
     )
     last_seen_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, default=utc_now
+        DateTime(timezone=True), nullable=False, default=vn_now
     )
 
 
@@ -74,7 +74,7 @@ class LogRecordModel(Base):
         JSON_COMPAT, nullable=False, default=dict
     )
     ingested_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, default=utc_now
+        DateTime(timezone=True), nullable=False, default=vn_now
     )
 
 
@@ -105,10 +105,10 @@ class IncidentModel(Base):
     )
     window_end: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, default=utc_now
+        DateTime(timezone=True), nullable=False, default=vn_now
     )
     updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now
+        DateTime(timezone=True), nullable=False, default=vn_now, onupdate=vn_now
     )
 
 
@@ -142,5 +142,5 @@ class AnomalyEventModel(Base):
         index=True,
     )
     detected_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, default=utc_now
+        DateTime(timezone=True), nullable=False, default=vn_now
     )

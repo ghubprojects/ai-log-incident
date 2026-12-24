@@ -112,8 +112,9 @@ def _read_log_item(item: Any) -> tuple[str, str, str]:
 class ErrorClassifier:
     """Bộ phân loại nhóm lỗi kết hợp tập luật đặc trưng mẫu và LightGBM thuần CPU."""
 
-    def __init__(self, *, random_state: int = 42) -> None:
+    def __init__(self, *, random_state: int = 42, min_confidence: float = 0.45) -> None:
         self._random_state = random_state
+        self._min_confidence = min_confidence
         self._vectorizer: TfidfVectorizer | None = None
         self._model: LGBMClassifier | None = None
         self._classes: tuple[str, ...] = ()
@@ -193,20 +194,22 @@ class ErrorClassifier:
 
         if self.is_fitted and self._vectorizer is not None and self._model is not None:
             features = self._vectorizer.transform([enriched])
-            probs = self._model.predict_proba(features)[0]
-            scores = {
-                cls_name: round(float(prob), 4)
-                for cls_name, prob in zip(self._classes, probs, strict=True)
-            }
-            best_label = max(self._classes, key=lambda name: (scores[name], name))
-            best_prob = scores[best_label]
-            return ErrorClassification(
-                error_category=ErrorCategory(best_label),
-                confidence=round(best_prob, 4),
-                classifier_mode="lightgbm",
-                matched_signals=tuple(signals.get(best_label, [])),
-                scores=scores,
-            )
+            if features.nnz > 0:
+                probs = self._model.predict_proba(features)[0]
+                scores = {
+                    cls_name: round(float(prob), 4)
+                    for cls_name, prob in zip(self._classes, probs, strict=True)
+                }
+                best_label = max(self._classes, key=lambda name: (scores[name], name))
+                best_prob = scores[best_label]
+                if best_prob >= self._min_confidence:
+                    return ErrorClassification(
+                        error_category=ErrorCategory(best_label),
+                        confidence=round(best_prob, 4),
+                        classifier_mode="lightgbm",
+                        matched_signals=tuple(signals.get(best_label, [])),
+                        scores=scores,
+                    )
 
         total = sum(raw_scores.values())
         if total <= 0.0:
@@ -267,6 +270,7 @@ class ErrorClassifier:
             "model": self._model,
             "classes": self._classes,
             "random_state": self._random_state,
+            "min_confidence": self._min_confidence,
         }
         joblib.dump(payload, model_path)
 
@@ -274,7 +278,10 @@ class ErrorClassifier:
     def load(cls, model_path: Path) -> ErrorClassifier:
         """Nạp trọng số mô hình phân loại cục bộ ở chế độ 100% Offline."""
         payload = joblib.load(model_path)
-        classifier = cls(random_state=int(payload.get("random_state", 42)))
+        classifier = cls(
+            random_state=int(payload.get("random_state", 42)),
+            min_confidence=float(payload.get("min_confidence", 0.45)),
+        )
         classifier._vectorizer = payload["vectorizer"]
         classifier._model = payload["model"]
         classifier._classes = tuple(payload["classes"])

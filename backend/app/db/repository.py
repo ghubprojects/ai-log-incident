@@ -3,26 +3,29 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import yaml
-from sqlalchemy import select
+from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.db.models import AnomalyEventModel, LogRecordModel, LogTemplateModel, ServiceModel
+from app.ingestion.normalizer import VN_TZ
 from app.ingestion.pipeline import ProcessedLogRecord
 
 if TYPE_CHECKING:
     from app.ml_engine.anomaly_detector import AnomalyEvent
 
 
-def _as_utc(value: datetime) -> datetime:
-    """Chuẩn hóa datetime về aware UTC để so sánh an toàn trên cả PostgreSQL và SQLite."""
+def _to_vn_dt(value: datetime) -> datetime:
+    """Chuẩn hóa datetime (kể cả naive từ SQLite) về aware VN_TZ để so sánh nhất quán."""
     if value.tzinfo is None:
-        return value.replace(tzinfo=UTC)
-    return value.astimezone(UTC)
+        return value.replace(tzinfo=VN_TZ)
+    return value.astimezone(VN_TZ)
 
 
 class ServiceRepository:
@@ -82,6 +85,96 @@ class LogRepository:
         """Lưu một bản ghi nhật ký đã xử lý vào CSDL."""
         return self.save_processed_batch(session, [record])[0]
 
+    def _upsert_templates(
+        self, session: Session, records: Sequence[ProcessedLogRecord]
+    ) -> None:
+        """Cập nhật hoặc chèn mẫu Drain3 an toàn trước xung đột đồng thời."""
+        aggregated: dict[str, dict[str, Any]] = {}
+        for rec in records:
+            rec_ts = _to_vn_dt(rec.timestamp)
+            entry = aggregated.get(rec.template_id)
+            if entry is None:
+                aggregated[rec.template_id] = {
+                    "template_id": rec.template_id,
+                    "service": rec.service,
+                    "template_pattern": rec.template_pattern,
+                    "sample_message": rec.sanitized_message,
+                    "occurrence_count": 1,
+                    "first_seen_at": rec_ts,
+                    "last_seen_at": rec_ts,
+                }
+            else:
+                entry["template_pattern"] = rec.template_pattern
+                entry["occurrence_count"] += 1
+                if rec_ts < entry["first_seen_at"]:
+                    entry["first_seen_at"] = rec_ts
+                if rec_ts > entry["last_seen_at"]:
+                    entry["last_seen_at"] = rec_ts
+
+        ordered_ids = sorted(aggregated)
+        get_bind = getattr(session, "get_bind", None)
+        bind = get_bind() if callable(get_bind) else None
+        if bind is not None and bind.dialect.name == "postgresql":
+            rows = [aggregated[tid] for tid in ordered_ids]
+            stmt = pg_insert(LogTemplateModel).values(rows)
+            stmt = stmt.on_conflict_do_update(
+                index_elements=[LogTemplateModel.template_id],
+                set_={
+                    "template_pattern": stmt.excluded.template_pattern,
+                    "occurrence_count": (
+                        LogTemplateModel.occurrence_count + stmt.excluded.occurrence_count
+                    ),
+                    "last_seen_at": func.greatest(
+                        LogTemplateModel.last_seen_at,
+                        stmt.excluded.last_seen_at,
+                    ),
+                },
+            )
+            session.execute(stmt)
+            return
+
+        existing_templates = session.scalars(
+            select(LogTemplateModel).where(LogTemplateModel.template_id.in_(ordered_ids))
+        ).all()
+        template_cache = {tpl.template_id: tpl for tpl in existing_templates}
+        missing_ids: list[str] = []
+
+        for tid in ordered_ids:
+            entry = aggregated[tid]
+            tpl = template_cache.get(tid)
+            if tpl is None:
+                missing_ids.append(tid)
+                continue
+            tpl.template_pattern = entry["template_pattern"]
+            tpl.occurrence_count += entry["occurrence_count"]
+            if entry["last_seen_at"] > _to_vn_dt(tpl.last_seen_at):
+                tpl.last_seen_at = entry["last_seen_at"]
+
+        if missing_ids:
+            try:
+                with session.begin_nested():
+                    session.add_all([LogTemplateModel(**aggregated[tid]) for tid in missing_ids])
+                    session.flush()
+            except IntegrityError:
+                for tid in missing_ids:
+                    entry = aggregated[tid]
+                    try:
+                        with session.begin_nested():
+                            session.add(LogTemplateModel(**entry))
+                            session.flush()
+                    except IntegrityError:
+                        tpl = session.scalar(
+                            select(LogTemplateModel).where(
+                                LogTemplateModel.template_id == tid
+                            )
+                        )
+                        if tpl is not None:
+                            tpl.template_pattern = entry["template_pattern"]
+                            tpl.occurrence_count += entry["occurrence_count"]
+                            if entry["last_seen_at"] > _to_vn_dt(tpl.last_seen_at):
+                                tpl.last_seen_at = entry["last_seen_at"]
+        session.flush()
+
     def save_processed_batch(
         self, session: Session, records: Sequence[ProcessedLogRecord]
     ) -> list[LogRecordModel]:
@@ -89,35 +182,7 @@ class LogRepository:
         if not records:
             return []
 
-        template_ids = {rec.template_id for rec in records}
-        existing_templates = session.scalars(
-            select(LogTemplateModel).where(LogTemplateModel.template_id.in_(template_ids))
-        ).all()
-        template_cache: dict[str, LogTemplateModel] = {
-            tpl.template_id: tpl for tpl in existing_templates
-        }
-
-        for rec in records:
-            tpl = template_cache.get(rec.template_id)
-            if tpl is None:
-                tpl = LogTemplateModel(
-                    template_id=rec.template_id,
-                    service=rec.service,
-                    template_pattern=rec.template_pattern,
-                    sample_message=rec.sanitized_message,
-                    occurrence_count=1,
-                    first_seen_at=rec.timestamp,
-                    last_seen_at=rec.timestamp,
-                )
-                session.add(tpl)
-                template_cache[rec.template_id] = tpl
-            else:
-                tpl.template_pattern = rec.template_pattern
-                tpl.occurrence_count += 1
-                if _as_utc(rec.timestamp) > _as_utc(tpl.last_seen_at):
-                    tpl.last_seen_at = rec.timestamp
-
-        session.flush()
+        self._upsert_templates(session, records)
 
         orm_records = [
             LogRecordModel(
@@ -136,6 +201,54 @@ class LogRepository:
         session.flush()
         return orm_records
 
+    def _apply_log_filters(
+        self,
+        stmt: Any,
+        *,
+        service: str | None = None,
+        level: str | None = None,
+        trace_id: str | None = None,
+        template_id: str | None = None,
+        start_time: datetime | None = None,
+        end_time: datetime | None = None,
+    ) -> Any:
+        if service:
+            stmt = stmt.where(LogRecordModel.service == service.strip())
+        if level:
+            stmt = stmt.where(LogRecordModel.level == level.strip().upper())
+        if trace_id:
+            stmt = stmt.where(LogRecordModel.trace_id == trace_id.strip())
+        if template_id:
+            stmt = stmt.where(LogRecordModel.template_id == template_id.strip())
+        if start_time is not None:
+            stmt = stmt.where(LogRecordModel.timestamp >= start_time)
+        if end_time is not None:
+            stmt = stmt.where(LogRecordModel.timestamp <= end_time)
+        return stmt
+
+    def count_logs(
+        self,
+        session: Session,
+        *,
+        service: str | None = None,
+        level: str | None = None,
+        trace_id: str | None = None,
+        template_id: str | None = None,
+        start_time: datetime | None = None,
+        end_time: datetime | None = None,
+    ) -> int:
+        """Đếm tổng số bản ghi nhật ký khớp bộ lọc (không phụ thuộc phân trang)."""
+        stmt = self._apply_log_filters(
+            select(func.count()).select_from(LogRecordModel),
+            service=service,
+            level=level,
+            trace_id=trace_id,
+            template_id=template_id,
+            start_time=start_time,
+            end_time=end_time,
+        )
+        return int(session.scalar(stmt) or 0)
+
     def query_logs(
         self,
         session: Session,
@@ -149,24 +262,19 @@ class LogRepository:
         limit: int = 100,
         offset: int = 0,
     ) -> list[LogRecordModel]:
-        """Truy vấn nhật ký theo bộ lọc đa điều kiện, giới hạn tối đa 1000 dòng."""
-        capped_limit = max(1, min(limit, 1000))
+        """Truy vấn nhật ký theo bộ lọc đa điều kiện, giới hạn tối đa 5000 dòng."""
+        capped_limit = max(1, min(limit, 5000))
         safe_offset = max(0, offset)
 
-        stmt = select(LogRecordModel)
-        if service:
-            stmt = stmt.where(LogRecordModel.service == service.strip())
-        if level:
-            stmt = stmt.where(LogRecordModel.level == level.strip().upper())
-        if trace_id:
-            stmt = stmt.where(LogRecordModel.trace_id == trace_id.strip())
-        if template_id:
-            stmt = stmt.where(LogRecordModel.template_id == template_id.strip())
-        if start_time is not None:
-            stmt = stmt.where(LogRecordModel.timestamp >= start_time)
-        if end_time is not None:
-            stmt = stmt.where(LogRecordModel.timestamp <= end_time)
-
+        stmt = self._apply_log_filters(
+            select(LogRecordModel),
+            service=service,
+            level=level,
+            trace_id=trace_id,
+            template_id=template_id,
+            start_time=start_time,
+            end_time=end_time,
+        )
         stmt = (
             stmt.order_by(LogRecordModel.timestamp.desc(), LogRecordModel.id.desc())
             .limit(capped_limit)

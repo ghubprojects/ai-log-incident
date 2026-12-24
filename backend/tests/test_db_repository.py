@@ -1,7 +1,6 @@
 """Kiểm thử tầng CSDL (Alembic Migration, ORM Models và Repository)."""
 
-import importlib.util
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -20,17 +19,8 @@ from app.db import (
     session_scope,
 )
 from app.ingestion import LogIngestionPipeline
-
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
-
-
-def _load_simulator_generator():
-    script_path = PROJECT_ROOT / "simulator" / "generate_logs.py"
-    spec = importlib.util.spec_from_file_location("simulator_generate_logs", script_path)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module.generate_log_records
+from app.ingestion.normalizer import VN_TZ
+from tests.conftest import PROJECT_ROOT, load_simulator_generator
 
 
 def _make_alembic_config(db_path: Path) -> Config:
@@ -102,7 +92,7 @@ def test_service_and_log_repositories_with_simulator(tmp_path: Path) -> None:
             assert len(services) == 6
 
         # 2. Chạy pipeline trên 120 bản ghi giả lập và lưu tập trung vào CSDL
-        generate_log_records = _load_simulator_generator()
+        generate_log_records = load_simulator_generator()
         raw_records: list[dict[str, Any]] = []
         for scenario in ("normal", "db_pool_exhaustion", "auth_keystore_error"):
             raw_records.extend(generate_log_records(scenario=scenario, count=40))
@@ -175,5 +165,65 @@ def test_service_and_log_repositories_with_simulator(tmp_path: Path) -> None:
             assert loaded.blast_radius == ["api-gateway", "query-service", "sync-worker"]
             assert loaded.runbook_id == "SOP-001"
             assert session.query(LogRecordModel).count() == 120
+    finally:
+        engine.dispose()
+
+
+def test_sqlite_template_last_seen_update_and_high_limit_query(tmp_path: Path) -> None:
+    db_path = tmp_path / "test_ailog_high_limit.db"
+    cfg = _make_alembic_config(db_path)
+    command.upgrade(cfg, "head")
+
+    engine = create_db_engine(f"sqlite:///{db_path}")
+    factory = sessionmaker(
+        bind=engine,
+        autoflush=False,
+        autocommit=False,
+        expire_on_commit=False,
+    )
+    try:
+        log_repo = LogRepository()
+        pipeline = LogIngestionPipeline()
+        t0 = datetime(2026, 12, 24, 9, 0, 0, tzinfo=VN_TZ)
+
+        first_batch = pipeline.process_batch(
+            [
+                {
+                    "timestamp": t0.isoformat(),
+                    "service": "query-service",
+                    "level": "INFO",
+                    "raw_message": f"Record lookup id=00120000{i:04d} latency_ms=10",
+                }
+                for i in range(600)
+            ]
+        )
+        second_batch = pipeline.process_batch(
+            [
+                {
+                    "timestamp": (t0 + timedelta(minutes=5)).isoformat(),
+                    "service": "query-service",
+                    "level": "INFO",
+                    "raw_message": f"Record lookup id=00120010{i:04d} latency_ms=12",
+                }
+                for i in range(600)
+            ]
+        )
+
+        with session_scope(factory) as session:
+            log_repo.save_processed_batch(session, first_batch)
+        with session_scope(factory) as session:
+            log_repo.save_processed_batch(session, second_batch)
+
+        with session_scope(factory) as session:
+            templates = log_repo.list_templates(session, service="query-service")
+            assert len(templates) == 1
+            assert templates[0].occurrence_count == 1200
+            assert templates[0].last_seen_at.replace(tzinfo=VN_TZ) == t0 + timedelta(minutes=5)
+
+            rows = log_repo.query_logs(session, limit=2000)
+            assert len(rows) == 1200
+            assert log_repo.count_logs(session) == 1200
+            assert len(log_repo.query_logs(session, limit=10)) == 10
+            assert log_repo.count_logs(session, service="query-service") == 1200
     finally:
         engine.dispose()

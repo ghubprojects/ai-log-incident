@@ -4,11 +4,10 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
-from functools import lru_cache
 
 from sqlalchemy.orm import Session
 
-from app.cache import SlidingWindowStore
+from app.cache import SlidingWindowStore, get_window_store
 from app.db import LogRecordModel, LogRepository, LogTemplateModel
 from app.ingestion import LogIngestionPipeline
 from app.ingestion.normalizer import VN_TZ
@@ -142,9 +141,19 @@ class LogIngestionService:
             limit=limit,
             offset=offset,
         )
+        total_count = self.log_repository.count_logs(
+            session,
+            service=service,
+            level=level,
+            trace_id=trace_id,
+            template_id=template_id,
+            start_time=start_time,
+            end_time=end_time,
+        )
         items = [_to_log_record_out(row) for row in rows]
         return LogQueryResponse(
             total_returned=len(items),
+            total_count=total_count,
             limit=limit,
             offset=offset,
             items=items,
@@ -176,12 +185,6 @@ class LogIngestionService:
             template_counts=metrics.template_counts,
             error_rate=metrics.error_rate,
         )
-
-
-@lru_cache(maxsize=1)
-def get_window_store() -> SlidingWindowStore:
-    """Cung cấp singleton SlidingWindowStore dùng chung cho tầng dịch vụ."""
-    return SlidingWindowStore()
 
 
 def get_log_service() -> LogIngestionService:

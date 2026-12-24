@@ -1,8 +1,9 @@
 """Dịch vụ điều phối kiểm tra trạng thái, xử lý nhật ký và khoanh vùng dịch vụ lỗi gốc."""
 
+import logging
 from functools import lru_cache
 
-from app.cache import SlidingWindowStore
+from app.cache import get_window_store
 from app.core.config import settings
 from app.db import check_database_health
 from app.ingestion import LogIngestionPipeline, LogTemplateMiner, default_sanitizer
@@ -18,6 +19,8 @@ from app.schemas import (
     RcaLocalizeResponse,
     StorageHealthResponse,
 )
+
+logger = logging.getLogger(__name__)
 
 
 @lru_cache(maxsize=1)
@@ -37,6 +40,12 @@ def get_ingestion_pipeline() -> LogIngestionPipeline:
     return LogIngestionPipeline(template_miner=miner)
 
 
+@lru_cache(maxsize=1)
+def get_preview_ingestion_pipeline() -> LogIngestionPipeline:
+    """Đường ống Drain3 tách riêng trên RAM cho các API preview/diagnostic."""
+    return LogIngestionPipeline(template_miner=LogTemplateMiner(state_file=None))
+
+
 def get_system_health() -> HealthResponse:
     """Trả về thông tin trạng thái hệ thống và danh mục dịch vụ đang giám sát."""
     graph = get_service_topology_graph()
@@ -52,12 +61,16 @@ def get_system_health() -> HealthResponse:
 def get_storage_health() -> StorageHealthResponse:
     """Kiểm tra trạng thái kết nối tới PostgreSQL và Redis."""
     db_ok, db_detail = check_database_health()
-    redis_ok, redis_detail = SlidingWindowStore().ping()
+    if not db_ok:
+        logger.warning("Kiểm tra kết nối PostgreSQL thất bại: %s", db_detail)
+    redis_ok, redis_detail = get_window_store().ping()
+    if not redis_ok:
+        logger.warning("Kiểm tra kết nối Redis thất bại: %s", redis_detail)
     return StorageHealthResponse(
         database_connected=db_ok,
-        database_detail=db_detail,
+        database_detail="ok" if db_ok else "unavailable",
         redis_connected=redis_ok,
-        redis_detail=redis_detail,
+        redis_detail="ok" if redis_ok else "unavailable",
     )
 
 
@@ -74,7 +87,7 @@ def sanitize_log_record(payload: LogSanitizeRequest) -> LogSanitizeResponse:
 
 def parse_log_record(payload: LogParseRequest) -> LogParseResponse:
     """Thực thi toàn bộ đường ống: che mờ PII, chuẩn hóa cấu trúc và bóc tách mẫu Drain3."""
-    pipeline = get_ingestion_pipeline()
+    pipeline = get_preview_ingestion_pipeline()
     record = pipeline.process(
         service=payload.service,
         raw_message=payload.raw_message,
@@ -99,7 +112,7 @@ def parse_log_record(payload: LogParseRequest) -> LogParseResponse:
 
 def list_mined_templates() -> list[LogTemplateSummary]:
     """Trả về danh mục mẫu nhật ký chuẩn hóa đã học bởi Drain3."""
-    pipeline = get_ingestion_pipeline()
+    pipeline = get_preview_ingestion_pipeline()
     return [
         LogTemplateSummary(
             template_id=tpl.template_id,

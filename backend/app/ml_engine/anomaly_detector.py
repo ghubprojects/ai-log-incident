@@ -25,6 +25,8 @@ class DetectorConfig:
     warn_rate_threshold: float = 0.4
     latency_p95_threshold_ms: float = 1000.0
     zscore_threshold: float = 3.0
+    min_error_rate_for_zscore: float = 0.05
+    min_error_count_for_zscore: int = 2
     anomaly_score_threshold: float = 0.55
     contamination: float = 0.01
     n_estimators: int = 150
@@ -66,7 +68,8 @@ class HybridAnomalyDetector:
 
         matrix = np.asarray([win.to_vector() for win in normal_windows], dtype=float)
         self._baseline_mean = np.mean(matrix, axis=0)
-        self._baseline_std = np.maximum(np.std(matrix, axis=0), 1e-3)
+        min_stds = np.array([1.0, 0.5, 0.5, 0.05, 0.5, 0.1, 10.0], dtype=float)
+        self._baseline_std = np.maximum(np.std(matrix, axis=0), min_stds)
 
         pipeline = Pipeline(
             steps=[
@@ -109,14 +112,21 @@ class HybridAnomalyDetector:
             vec = window.to_vector()
             z_err = (vec[3] - float(self._baseline_mean[3])) / float(self._baseline_std[3])
             z_lat = (vec[6] - float(self._baseline_mean[6])) / float(self._baseline_std[6])
-            max_z = max(z_err, z_lat)
-            has_signal = (
-                window.error_count > 0
-                or window.warn_count > 0
-                or window.p95_latency_ms > max(200.0, float(self._baseline_mean[6]) * 3.0)
+            err_z_hit = (
+                z_err >= cfg.zscore_threshold
+                and window.error_rate >= cfg.min_error_rate_for_zscore
+                and window.error_count >= cfg.min_error_count_for_zscore
             )
-            if max_z >= cfg.zscore_threshold and has_signal:
-                z_score = min(0.95, 0.55 + 0.08 * min(5.0, max_z - cfg.zscore_threshold))
+            lat_z_hit = (
+                z_lat >= cfg.zscore_threshold
+                and window.p95_latency_ms > max(200.0, float(self._baseline_mean[6]) * 3.0)
+            )
+            if err_z_hit or lat_z_hit:
+                triggered_z = max(
+                    z_err if err_z_hit else 0.0,
+                    z_lat if lat_z_hit else 0.0,
+                )
+                z_score = min(0.95, 0.55 + 0.08 * min(5.0, triggered_z - cfg.zscore_threshold))
                 score = max(score, z_score)
                 reasons.append("adaptive_zscore_spike")
 
@@ -144,7 +154,7 @@ class HybridAnomalyDetector:
             if stat_score > 0.0:
                 final_score = max(stat_score, ml_score)
             else:
-                final_score = ml_score * 0.85
+                final_score = ml_score * 0.75
             final_score = round(min(1.0, max(0.0, final_score)), 4)
 
         is_anomaly = final_score >= self.config.anomaly_score_threshold

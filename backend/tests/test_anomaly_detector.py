@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 import math
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -15,9 +14,8 @@ from sqlalchemy.orm import sessionmaker
 from app.db import AnomalyRepository, create_db_engine, session_scope
 from app.ingestion import LogIngestionPipeline
 from app.ingestion.normalizer import VN_TZ
-from app.ml_engine import HybridAnomalyDetector, WindowFeatureExtractor
-
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
+from app.ml_engine import HybridAnomalyDetector, ServiceWindowFeatures, WindowFeatureExtractor
+from tests.conftest import PROJECT_ROOT, load_simulator_generator
 
 SCENARIO_ROOT_CAUSES: dict[str, str] = {
     "db_pool_exhaustion": "core-database",
@@ -25,15 +23,6 @@ SCENARIO_ROOT_CAUSES: dict[str, str] = {
     "redis_oom_eviction": "redis-cache",
     "query_upstream_timeout": "query-service",
 }
-
-
-def _load_simulator_generator():
-    script_path = PROJECT_ROOT / "simulator" / "generate_logs.py"
-    spec = importlib.util.spec_from_file_location("simulator_generate_logs", script_path)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module.generate_log_records
 
 
 def test_feature_extractor_computes_rates_entropy_and_p95_latency() -> None:
@@ -94,7 +83,7 @@ def test_feature_extractor_computes_rates_entropy_and_p95_latency() -> None:
 
 
 def test_cold_start_statistical_mode_detects_all_four_scenarios_without_false_positives() -> None:
-    generate_log_records = _load_simulator_generator()
+    generate_log_records = load_simulator_generator()
     pipeline = LogIngestionPipeline()
     extractor = WindowFeatureExtractor()
     detector = HybridAnomalyDetector()
@@ -118,7 +107,7 @@ def test_cold_start_statistical_mode_detects_all_four_scenarios_without_false_po
 
 
 def test_hybrid_isolation_forest_fit_save_load_and_detect(tmp_path: Path) -> None:
-    generate_log_records = _load_simulator_generator()
+    generate_log_records = load_simulator_generator()
     pipeline = LogIngestionPipeline()
     extractor = WindowFeatureExtractor()
 
@@ -172,7 +161,7 @@ def test_anomaly_repository_persists_and_queries_events(tmp_path: Path) -> None:
     cfg.set_main_option("sqlalchemy.url", f"sqlite:///{db_path}")
     command.upgrade(cfg, "head")
 
-    generate_log_records = _load_simulator_generator()
+    generate_log_records = load_simulator_generator()
     pipeline = LogIngestionPipeline()
     extractor = WindowFeatureExtractor()
     detector = HybridAnomalyDetector()
@@ -205,3 +194,38 @@ def test_anomaly_repository_persists_and_queries_events(tmp_path: Path) -> None:
             assert "error_count" in db_events[0].features
     finally:
         engine.dispose()
+
+
+def test_fitted_detector_does_not_flag_isolated_one_percent_error() -> None:
+    generate_log_records = load_simulator_generator()
+    pipeline = LogIngestionPipeline()
+    extractor = WindowFeatureExtractor()
+
+    train_windows: list[ServiceWindowFeatures] = []
+    for seed in range(1, 21):
+        processed = pipeline.process_batch(
+            generate_log_records(scenario="normal", count=24, seed=seed)
+        )
+        train_windows.extend(extractor.extract(processed, window_seconds=60))
+
+    detector = HybridAnomalyDetector().fit(train_windows)
+    base_ts = datetime(2026, 12, 24, 9, 0, 0, tzinfo=VN_TZ)
+    minor_glitch_window = ServiceWindowFeatures(
+        service="query-service",
+        window_start=base_ts,
+        window_end=base_ts + timedelta(seconds=60),
+        total_count=100,
+        error_count=1,
+        warn_count=0,
+        error_rate=0.01,
+        warn_rate=0.0,
+        unique_templates=2,
+        template_entropy=0.4,
+        p95_latency_ms=30.0,
+        template_ids=("T0001", "T0002"),
+        trace_ids=(),
+        first_error_at=base_ts + timedelta(seconds=10),
+    )
+    event = detector.score_window(minor_glitch_window)
+    assert event.is_anomaly is False
+    assert event.anomaly_score < 0.55

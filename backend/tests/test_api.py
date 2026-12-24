@@ -6,7 +6,10 @@ from fastapi.testclient import TestClient
 
 from app.core.config import settings
 from app.main import app
-from app.services.diagnostic_service import get_ingestion_pipeline
+from app.services.diagnostic_service import (
+    get_ingestion_pipeline,
+    get_preview_ingestion_pipeline,
+)
 
 client = TestClient(app)
 
@@ -41,6 +44,7 @@ def test_parse_preview_and_templates_endpoints(monkeypatch, tmp_path: Path) -> N
     isolated_state = tmp_path / "drain3_state.bin"
     monkeypatch.setattr(settings, "drain_state_file", isolated_state)
     get_ingestion_pipeline.cache_clear()
+    get_preview_ingestion_pipeline.cache_clear()
     try:
         res1 = client.post(
             "/api/v1/logs/parse-preview",
@@ -85,7 +89,10 @@ def test_parse_preview_and_templates_endpoints(monkeypatch, tmp_path: Path) -> N
         assert len(templates) == 1
         assert templates[0]["template_id"] == body1["template_id"]
         assert templates[0]["occurrence_count"] == 2
+        assert not isolated_state.exists()
+        assert len(get_ingestion_pipeline().list_templates()) == 0
     finally:
+        get_preview_ingestion_pipeline.cache_clear()
         get_ingestion_pipeline.cache_clear()
 
 
@@ -115,7 +122,7 @@ def test_storage_health_endpoint(monkeypatch) -> None:
         lambda: (True, "ok"),
     )
     monkeypatch.setattr(
-        "app.services.diagnostic_service.SlidingWindowStore.ping",
+        "app.cache.window_store.SlidingWindowStore.ping",
         lambda self: (True, "ok"),
     )
     response = client.get("/api/v1/system/storage-health")
@@ -125,6 +132,24 @@ def test_storage_health_endpoint(monkeypatch) -> None:
         "database_detail": "ok",
         "redis_connected": True,
         "redis_detail": "ok",
+    }
+
+    monkeypatch.setattr(
+        "app.services.diagnostic_service.check_database_health",
+        lambda: (False, "postgresql://secret:pass@db:5432 failed"),
+    )
+    monkeypatch.setattr(
+        "app.cache.window_store.SlidingWindowStore.ping",
+        lambda self: (False, "redis://:secret@cache:6379 timeout"),
+    )
+    fail_res = client.get("/api/v1/system/storage-health")
+    assert fail_res.status_code == 200
+    fail_body = fail_res.json()
+    assert fail_body == {
+        "database_connected": False,
+        "database_detail": "unavailable",
+        "redis_connected": False,
+        "redis_detail": "unavailable",
     }
 
 

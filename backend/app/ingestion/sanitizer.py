@@ -36,6 +36,18 @@ class LogSanitizer:
             re.compile(r"\beyJ[A-Za-z0-9\-_]{4,}\.eyJ[A-Za-z0-9\-_]{4,}\.[A-Za-z0-9\-_]{4,}"),
             "<MASKED_JWT>",
         ),
+        # 3b. Header Authorization: Basic <base64>
+        (
+            re.compile(
+                r"(?i)(\b(?:proxy-)?authorization\s*[:=]\s*basic\s+)(?!<MASKED_)[A-Za-z0-9+/=_-]{4,}"
+            ),
+            r"\1<MASKED_BASIC_AUTH>",
+        ),
+        # 3c. Mật khẩu trong chuỗi kết nối URI (postgres://user:pass@host, redis://:pass@host)
+        (
+            re.compile(r"(://[^:/\s@]*:)(?!<MASKED_)[^@\s/]+(@)"),
+            r"\1<MASKED_SECRET>\2",
+        ),
         # 4a. Khóa bí mật/mật khẩu có bọc dấu nháy (hỗ trợ cả JSON lẫn key="value")
         (
             re.compile(

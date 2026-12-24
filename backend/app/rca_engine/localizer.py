@@ -90,6 +90,8 @@ class RunbookCatalog:
         root_cause_service: str | None,
     ) -> RunbookInfo | None:
         """Tìm quy trình SOP phù hợp nhất theo cặp (nhóm lỗi, dịch vụ gốc)."""
+        if error_category == ErrorCategory.UNKNOWN.value:
+            return None
         items = self.list_all()
         if error_category and root_cause_service:
             for item in items:

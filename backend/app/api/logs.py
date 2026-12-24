@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime
 from typing import Annotated
 
@@ -10,6 +11,7 @@ from redis.exceptions import RedisError
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app.api.errors import raise_db_http_error
 from app.db import get_db_session
 from app.schemas import (
     LogIngestBatchRequest,
@@ -20,9 +22,9 @@ from app.schemas import (
 )
 from app.services.log_service import LogIngestionService, get_log_service
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1", tags=["logs"])
 
-_DB_UNAVAILABLE_DETAIL = "Cơ sở dữ liệu hiện không khả dụng. Vui lòng kiểm tra PostgreSQL."
 _REDIS_UNAVAILABLE_DETAIL = "Bộ đệm Redis hiện không khả dụng."
 
 
@@ -40,10 +42,7 @@ def ingest_log_batch(
         return service.ingest_batch(session, payload)
     except SQLAlchemyError as exc:
         session.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=_DB_UNAVAILABLE_DETAIL,
-        ) from exc
+        raise_db_http_error(logger, exc, "thu thập lô nhật ký")
 
 
 @router.get("/logs", response_model=LogQueryResponse)
@@ -72,10 +71,7 @@ def list_logs(
             offset=offset,
         )
     except SQLAlchemyError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=_DB_UNAVAILABLE_DETAIL,
-        ) from exc
+        raise_db_http_error(logger, exc, "truy vấn danh sách nhật ký")
 
 
 @router.get("/templates", response_model=list[StoredTemplateOut])
@@ -88,10 +84,7 @@ def list_stored_templates(
     try:
         return log_service.list_templates(session, service=service_name, limit=limit)
     except SQLAlchemyError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=_DB_UNAVAILABLE_DETAIL,
-        ) from exc
+        raise_db_http_error(logger, exc, "liệt kê mẫu nhật ký")
 
 
 @router.get("/metrics/window", response_model=WindowMetricsResponse)
@@ -105,6 +98,7 @@ def get_window_metrics(
             service_name, window_minutes=window_minutes
         )
     except (RedisError, ConnectionError, TimeoutError, OSError) as exc:
+        logger.warning("Redis tạm thời không khả dụng khi đọc metrics (%s): %s", service_name, exc)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=_REDIS_UNAVAILABLE_DETAIL,

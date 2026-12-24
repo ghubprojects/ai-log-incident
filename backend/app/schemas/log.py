@@ -90,6 +90,7 @@ class LogIngestBatchResponse(BaseModel):
 
 class LogQueryResponse(BaseModel):
     total_returned: int
+    total_count: int = 0
     limit: int
     offset: int
     items: list[LogRecordOut]

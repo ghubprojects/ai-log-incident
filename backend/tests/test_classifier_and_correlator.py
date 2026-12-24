@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -12,13 +11,10 @@ from app.ml_engine import (
     AnomalyEvent,
     ErrorCategory,
     ErrorClassifier,
-    HybridAnomalyDetector,
     ServiceWindowFeatures,
     TemporalEventCorrelator,
-    WindowFeatureExtractor,
 )
-
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
+from tests.conftest import load_simulator_generator
 
 SCENARIO_CATEGORIES: dict[str, ErrorCategory] = {
     "db_pool_exhaustion": ErrorCategory.DB_POOL_EXHAUSTION,
@@ -26,15 +22,6 @@ SCENARIO_CATEGORIES: dict[str, ErrorCategory] = {
     "redis_oom_eviction": ErrorCategory.RESOURCE_SATURATION,
     "query_upstream_timeout": ErrorCategory.UPSTREAM_TIMEOUT,
 }
-
-
-def _load_simulator_generator():
-    script_path = PROJECT_ROOT / "simulator" / "generate_logs.py"
-    spec = importlib.util.spec_from_file_location("simulator_generate_logs", script_path)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module.generate_log_records
 
 
 def _build_error_summary_text(records) -> str:
@@ -84,7 +71,7 @@ def _make_anomaly_event(
 
 
 def test_rule_based_classifier_identifies_all_four_scenarios_and_network_error() -> None:
-    generate_log_records = _load_simulator_generator()
+    generate_log_records = load_simulator_generator()
     pipeline = LogIngestionPipeline()
     classifier = ErrorClassifier()
     assert not classifier.is_fitted
@@ -107,7 +94,7 @@ def test_rule_based_classifier_identifies_all_four_scenarios_and_network_error()
 
 
 def test_lightgbm_classifier_fit_save_load_and_predict(tmp_path: Path) -> None:
-    generate_log_records = _load_simulator_generator()
+    generate_log_records = load_simulator_generator()
     pipeline = LogIngestionPipeline()
 
     texts: list[str] = []
@@ -153,6 +140,10 @@ def test_lightgbm_classifier_fit_save_load_and_predict(tmp_path: Path) -> None:
     assert net_unseen.classifier_mode == "lightgbm"
     assert net_unseen.error_category == ErrorCategory.NETWORK_ERROR
     assert net_unseen.confidence >= 0.70
+
+    unknown_res = loaded.classify_text("Completely unrelated custom module warning xyz")
+    assert unknown_res.error_category == ErrorCategory.UNKNOWN
+    assert unknown_res.confidence == 0.0
 
 
 def test_temporal_correlator_groups_cascading_incident_and_splits_distant_incidents() -> None:
@@ -225,7 +216,9 @@ def test_temporal_correlator_groups_cascading_incident_and_splits_distant_incide
 
 
 def test_end_to_end_ml_pipeline_on_redis_oom_scenario() -> None:
-    generate_log_records = _load_simulator_generator()
+    from app.ml_engine import HybridAnomalyDetector, WindowFeatureExtractor
+
+    generate_log_records = load_simulator_generator()
     pipeline = LogIngestionPipeline()
     extractor = WindowFeatureExtractor()
     detector = HybridAnomalyDetector()

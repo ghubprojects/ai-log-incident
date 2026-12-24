@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from functools import lru_cache
 from typing import Any
 
 import redis
@@ -206,3 +207,9 @@ class SlidingWindowStore:
             return (True, "ok") if ok else (False, "ping returned false")
         except Exception as exc:
             return False, str(exc)
+
+
+@lru_cache(maxsize=1)
+def get_window_store() -> SlidingWindowStore:
+    """Cung cấp singleton SlidingWindowStore dùng chung connection pool Redis."""
+    return SlidingWindowStore()

@@ -11,7 +11,7 @@ from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
 from redis.exceptions import ConnectionError as RedisConnectionError
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.cache import SlidingWindowStore
@@ -19,75 +19,9 @@ from app.db import LogRepository, create_db_engine, get_db_session
 from app.ingestion import LogIngestionPipeline, LogTemplateMiner
 from app.main import app
 from app.services.log_service import LogIngestionService, get_log_service
+from tests.conftest import PROJECT_ROOT, InMemoryRedis
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
 client = TestClient(app)
-
-
-class _InMemoryPipeline:
-    def __init__(self, store: _InMemoryRedis) -> None:
-        self._store = store
-        self._ops: list[tuple[str, tuple[Any, ...]]] = []
-
-    def hincrby(self, key: str, field: str, amount: int = 1) -> _InMemoryPipeline:
-        self._ops.append(("hincrby", (key, field, amount)))
-        return self
-
-    def sadd(self, key: str, member: str) -> _InMemoryPipeline:
-        self._ops.append(("sadd", (key, member)))
-        return self
-
-    def expire(self, key: str, ttl: int) -> _InMemoryPipeline:
-        self._ops.append(("expire", (key, ttl)))
-        return self
-
-    def hgetall(self, key: str) -> _InMemoryPipeline:
-        self._ops.append(("hgetall", (key,)))
-        return self
-
-    def smembers(self, key: str) -> _InMemoryPipeline:
-        self._ops.append(("smembers", (key,)))
-        return self
-
-    def execute(self) -> list[Any]:
-        results = [getattr(self._store, name)(*args) for name, args in self._ops]
-        self._ops.clear()
-        return results
-
-
-class _InMemoryRedis:
-    def __init__(self) -> None:
-        self.hashes: dict[str, dict[str, str]] = {}
-        self.sets: dict[str, set[str]] = {}
-        self.ttls: dict[str, int] = {}
-
-    def pipeline(self) -> _InMemoryPipeline:
-        return _InMemoryPipeline(self)
-
-    def hincrby(self, key: str, field: str, amount: int = 1) -> int:
-        bucket = self.hashes.setdefault(key, {})
-        val = int(bucket.get(field, "0")) + amount
-        bucket[field] = str(val)
-        return val
-
-    def sadd(self, key: str, member: str) -> int:
-        bucket = self.sets.setdefault(key, set())
-        before = len(bucket)
-        bucket.add(member)
-        return len(bucket) - before
-
-    def expire(self, key: str, ttl: int) -> bool:
-        self.ttls[key] = ttl
-        return True
-
-    def hgetall(self, key: str) -> dict[str, str]:
-        return dict(self.hashes.get(key, {}))
-
-    def smembers(self, key: str) -> set[str]:
-        return set(self.sets.get(key, set()))
-
-    def ping(self) -> bool:
-        return True
 
 
 class _FailingRedisPipeline:
@@ -143,7 +77,7 @@ def test_ingest_batch_query_templates_and_window_metrics(tmp_path: Path) -> None
     log_service = LogIngestionService(
         pipeline=pipeline,
         log_repository=LogRepository(),
-        window_store=SlidingWindowStore(redis_client=_InMemoryRedis()),
+        window_store=SlidingWindowStore(redis_client=InMemoryRedis()),
     )
 
     def _override_session() -> Iterator[Session]:
@@ -235,8 +169,14 @@ def test_ingest_batch_query_templates_and_window_metrics(tmp_path: Path) -> None
         assert db_logs_res.status_code == 200
         db_logs = db_logs_res.json()
         assert db_logs["total_returned"] == 1
+        assert db_logs["total_count"] == 1
         assert db_logs["items"][0]["service"] == "core-database"
         assert db_logs["items"][0]["level"] == "ERROR"
+
+        paged_res = client.get("/api/v1/logs", params={"limit": 1, "offset": 0})
+        assert paged_res.status_code == 200
+        assert paged_res.json()["total_returned"] == 1
+        assert paged_res.json()["total_count"] == 6
 
         trace_res = client.get("/api/v1/logs", params={"trace_id": "tr-900001"})
         assert trace_res.status_code == 200
@@ -317,7 +257,7 @@ def test_logs_endpoints_return_503_when_database_fails(tmp_path: Path) -> None:
     log_service = LogIngestionService(
         pipeline=pipeline,
         log_repository=LogRepository(),
-        window_store=SlidingWindowStore(redis_client=_InMemoryRedis()),
+        window_store=SlidingWindowStore(redis_client=InMemoryRedis()),
     )
 
     app.dependency_overrides[get_db_session] = lambda: _FailingSession()
@@ -342,6 +282,42 @@ def test_logs_endpoints_return_503_when_database_fails(tmp_path: Path) -> None:
 
         tpl_res = client.get("/api/v1/templates")
         assert tpl_res.status_code == 503
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_logs_endpoint_returns_409_on_integrity_error(tmp_path: Path) -> None:
+    class _ConflictSession:
+        def scalars(self, *args: Any, **kwargs: Any) -> Any:
+            raise IntegrityError("INSERT", {}, Exception("duplicate key"))
+
+        def rollback(self) -> None:
+            return None
+
+    pipeline = LogIngestionPipeline(
+        template_miner=LogTemplateMiner(state_file=tmp_path / "drain3_state.bin")
+    )
+    log_service = LogIngestionService(
+        pipeline=pipeline,
+        log_repository=LogRepository(),
+        window_store=SlidingWindowStore(redis_client=InMemoryRedis()),
+    )
+    app.dependency_overrides[get_db_session] = lambda: _ConflictSession()
+    app.dependency_overrides[get_log_service] = lambda: log_service
+    try:
+        res = client.post(
+            "/api/v1/logs/ingest",
+            json={
+                "records": [
+                    {
+                        "service": "query-service",
+                        "level": "ERROR",
+                        "raw_message": "PoolTimeoutException",
+                    }
+                ]
+            },
+        )
+        assert res.status_code == 409
     finally:
         app.dependency_overrides.clear()
 

@@ -3,84 +3,14 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from typing import Any
 
 from app.cache import SlidingWindowStore
 from app.ingestion import LogIngestionPipeline
-
-
-class _InMemoryPipeline:
-    def __init__(self, store: _InMemoryRedis) -> None:
-        self._store = store
-        self._ops: list[tuple[str, tuple[Any, ...]]] = []
-
-    def hincrby(self, key: str, field: str, amount: int = 1) -> _InMemoryPipeline:
-        self._ops.append(("hincrby", (key, field, amount)))
-        return self
-
-    def sadd(self, key: str, member: str) -> _InMemoryPipeline:
-        self._ops.append(("sadd", (key, member)))
-        return self
-
-    def expire(self, key: str, ttl: int) -> _InMemoryPipeline:
-        self._ops.append(("expire", (key, ttl)))
-        return self
-
-    def hgetall(self, key: str) -> _InMemoryPipeline:
-        self._ops.append(("hgetall", (key,)))
-        return self
-
-    def smembers(self, key: str) -> _InMemoryPipeline:
-        self._ops.append(("smembers", (key,)))
-        return self
-
-    def execute(self) -> list[Any]:
-        results: list[Any] = []
-        for op_name, args in self._ops:
-            results.append(getattr(self._store, op_name)(*args))
-        self._ops.clear()
-        return results
-
-
-class _InMemoryRedis:
-    """Giả lập tối giản Redis client phục vụ kiểm thử đơn vị không cần mạng."""
-
-    def __init__(self) -> None:
-        self.hashes: dict[str, dict[str, str]] = {}
-        self.sets: dict[str, set[str]] = {}
-        self.ttls: dict[str, int] = {}
-
-    def pipeline(self) -> _InMemoryPipeline:
-        return _InMemoryPipeline(self)
-
-    def hincrby(self, key: str, field: str, amount: int = 1) -> int:
-        bucket = self.hashes.setdefault(key, {})
-        new_val = int(bucket.get(field, "0")) + amount
-        bucket[field] = str(new_val)
-        return new_val
-
-    def sadd(self, key: str, member: str) -> int:
-        bucket = self.sets.setdefault(key, set())
-        before = len(bucket)
-        bucket.add(member)
-        return len(bucket) - before
-
-    def expire(self, key: str, ttl: int) -> bool:
-        self.ttls[key] = ttl
-        return True
-
-    def hgetall(self, key: str) -> dict[str, str]:
-        return dict(self.hashes.get(key, {}))
-
-    def smembers(self, key: str) -> set[str]:
-        return set(self.sets.get(key, set()))
-
-    def ping(self) -> bool:
-        return True
+from tests.conftest import InMemoryRedis
 
 
 def test_sliding_window_metrics_and_ttl() -> None:
-    fake_redis = _InMemoryRedis()
+    fake_redis = InMemoryRedis()
     store = SlidingWindowStore(redis_client=fake_redis, bucket_ttl_seconds=3600)
 
     now = datetime(2026, 12, 23, 10, 30, 0, tzinfo=UTC)
@@ -137,7 +67,7 @@ def test_sliding_window_metrics_and_ttl() -> None:
 
 
 def test_sliding_window_record_batch_and_ping() -> None:
-    fake_redis = _InMemoryRedis()
+    fake_redis = InMemoryRedis()
     store = SlidingWindowStore(redis_client=fake_redis, bucket_ttl_seconds=7200)
     pipeline = LogIngestionPipeline()
 
