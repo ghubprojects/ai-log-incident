@@ -34,6 +34,14 @@ class Settings(BaseSettings):
     error_classifier_model_file: Path = (
         PROJECT_ROOT / "models" / "error_classifier_lgbm.joblib"
     )
+    llm_enabled: bool = True
+    llm_model_file: Path = PROJECT_ROOT / "models" / "qwen2.5-1.5b-instruct-q4_k_m.gguf"
+    llm_n_ctx: int = 2048
+    llm_n_threads: int = 4
+    llm_max_tokens: int = 512
+    llm_temperature: float = 0.2
+    llm_timeout_seconds: float = 30.0
+    llm_top_k_chunks: int = 4
 
     model_config = SettingsConfigDict(
         env_file=str(PROJECT_ROOT / ".env"),
@@ -50,6 +58,7 @@ class Settings(BaseSettings):
         "drain_state_file",
         "anomaly_model_file",
         "error_classifier_model_file",
+        "llm_model_file",
         mode="after",
     )
     @classmethod

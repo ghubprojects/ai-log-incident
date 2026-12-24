@@ -1,0 +1,6 @@
+# Gói tùy chọn chạy Local LLM định dạng GGUF thuần CPU (Giai đoạn 3, 100% Offline)
+# Tách riêng khỏi requirements.txt để giữ bộ cài lõi (Pipeline + ML + RCA) luôn gọn nhẹ.
+# Khi triển khai trong mạng nội bộ không Internet, cài đặt từ thư mục wheel đã đóng gói sẵn:
+#   pip install --no-index --find-links=./offline_wheels -r backend/requirements-llm.txt
+# Khuyến nghị phần cứng tối thiểu: Intel Core i5 / 16GB RAM, không yêu cầu GPU rời.
+llama-cpp-python>=0.2.90,<1.0.0
